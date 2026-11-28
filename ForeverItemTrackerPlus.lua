@@ -576,9 +576,7 @@ local function TryScan(manual)
     -- stuck until relog, so never ask sooner. p.asked survives reloads.
     local sinceAsk = p.asked and time() - p.asked
     if not manual then
-        if not DB.auto or (p.time and time() - p.time < MIN_RESCAN) then return end
-        if SellOpen() then return end           -- try again when you're off the Sell tab
-        if sinceAsk and sinceAsk < SERVER_COOLDOWN then return end
+        return                                  -- no automatic scans any more: Full Scan only
     elseif sinceAsk and sinceAsk < SERVER_COOLDOWN then
         local wait = math.ceil((SERVER_COOLDOWN - sinceAsk) / 60)
         Msg("the server allows one full scan every 15 minutes; try again in %d min.", wait)
@@ -1689,7 +1687,7 @@ function H.ADDON_LOADED(name)
     DB.chars = DB.chars or {}
     DB.prices = DB.prices or {}
     DB.itemNames = DB.itemNames or {}   -- item name -> ID, from scans and recipes
-    if DB.auto == nil then DB.auto = true end
+    DB.auto = nil                       -- automatic scans were removed
 end
 
 -- The realm name. The game sometimes reports it as blank; then use the last
@@ -1812,9 +1810,84 @@ local function RefreshPostButtons()
 end
 
 -- "Full Scan" button under the auction house window, by the tabs.
--- Left-click scans now; right-click turns automatic scans on or off.
+-- Click it to scan; it counts down when the server needs you to wait.
 local scanButton
+
 local function CreateScanButton()
+    -- While a scan runs the auction house can't be used (searching, buying or
+    -- posting then fails), so it's covered until the scan is done.
+    local function SetAHCover(show)
+        local ah = AuctionHouseFrame
+        if not ah then return end
+        local c = ah.fitpCover
+        if not c and show then
+            c = CreateFrame("Frame", nil, ah)
+            c:SetPoint("TOPLEFT", 4, -24)
+            c:SetPoint("BOTTOMRIGHT", -4, 4)
+            c:SetFrameLevel(ah:GetFrameLevel() + 100)
+            c:EnableMouse(true)
+            c:EnableMouseWheel(true)
+            c:SetScript("OnMouseWheel", function() end)
+            local bg = c:CreateTexture(nil, "BACKGROUND")
+            bg:SetAllPoints(); bg:SetColorTexture(0.03, 0.03, 0.05, 0.9)
+            local t = c:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+            t:SetPoint("CENTER", 0, 12)
+            t:SetText("Scanning the auction house...")
+            local t2 = c:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            t2:SetPoint("TOP", t, "BOTTOM", 0, -10)
+            t2:SetText("You can use it again as soon as the scan finishes.")
+            ah.fitpCover = c
+        end
+        if c then c:SetShown(show and true or false) end
+    end
+
+    -- One time, after the update that removed automatic scans: point at the
+    -- Full Scan button and explain.
+    local function ShowScanNotice(b)
+        if DB.noAutoNotice or b.fitpNotice then return end
+        local glow = CreateFrame("Frame", nil, b)
+        glow:SetPoint("TOPLEFT", -6, 6)
+        glow:SetPoint("BOTTOMRIGHT", 6, -6)
+        glow:SetFrameLevel(b:GetFrameLevel() + 5)
+        for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 3 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 3 },
+            { "TOPLEFT", "BOTTOMLEFT", 3, nil }, { "TOPRIGHT", "BOTTOMRIGHT", 3, nil } }) do
+            local e = glow:CreateTexture(nil, "OVERLAY")
+            e:SetColorTexture(1, 0.82, 0, 1)
+            e:SetPoint(side[1]); e:SetPoint(side[2])
+            if side[3] then e:SetWidth(side[3]) else e:SetHeight(side[4]) end
+        end
+        local ag = glow:CreateAnimationGroup()
+        ag:SetLooping("BOUNCE")
+        local a = ag:CreateAnimation("Alpha")
+        a:SetFromAlpha(1); a:SetToAlpha(0.25); a:SetDuration(0.6)
+        ag:Play()
+
+        local box = CreateFrame("Frame", nil, b, "TooltipBackdropTemplate")
+        box:SetSize(280, 96)
+        box:SetPoint("BOTTOMRIGHT", b, "TOPRIGHT", 0, 10)
+        box:SetFrameStrata("FULLSCREEN_DIALOG")
+        if not box.SetBackdrop then
+            local bg = box:CreateTexture(nil, "BACKGROUND")
+            bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.05, 0.08, 0.95)
+        end
+        local title = box:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        title:SetPoint("TOPLEFT", 12, -10)
+        title:SetText("Forever Item Tracker PLUS")
+        local text = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        text:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
+        text:SetWidth(256); text:SetJustifyH("LEFT")
+        text:SetText("Prices aren't scanned automatically any more. Click Full Scan whenever you want fresh auction prices.")
+        local ok = CreateFrame("Button", nil, box, "UIPanelButtonTemplate")
+        ok:SetSize(80, 20)
+        ok:SetPoint("BOTTOMRIGHT", -10, 8)
+        ok:SetText("Got it")
+        local function Done()
+            DB.noAutoNotice = true
+            ag:Stop(); glow:Hide(); box:Hide()
+        end
+        ok:SetScript("OnClick", Done)
+        b.fitpNotice = Done
+    end
     local ah = AuctionHouseFrame or AuctionFrame
     if scanButton or not ah then return end
     local b = CreateFrame("Button", nil, ah, "UIPanelButtonTemplate")
@@ -1822,7 +1895,7 @@ local function CreateScanButton()
     b:SetSize(110, 22)
     b:SetPoint("TOPRIGHT", ah, "BOTTOMRIGHT", -6, -2)
     b:SetText("Full Scan")
-    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:RegisterForClicks("LeftButtonUp")
     local function tip(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Full Scan")
@@ -1832,8 +1905,7 @@ local function CreateScanButton()
         if wait and wait > 0 then
             GameTooltip:AddLine(string.format("Next scan possible in %d min.", math.ceil(wait / 60)), 1, 0.5, 0.25)
         end
-        GameTooltip:AddLine("Automatic scans (at most once an hour): " .. (DB.auto and "|cff33ff33on|r" or "|cffff3333off|r"), 1, 1, 1)
-        GameTooltip:AddLine("Left-click to scan now. Right-click to turn automatic scans on or off.", 0.6, 0.6, 0.6, true)
+        GameTooltip:AddLine("Click to scan the auction house for prices.", 0.6, 0.6, 0.6, true)
         GameTooltip:Show()
     end
     -- the button's text counts down until the server allows the next scan
@@ -1844,6 +1916,7 @@ local function CreateScanButton()
         if scanning ~= wasScanning then
             wasScanning = scanning
             RefreshPostButtons()
+            SetAHCover(scanning)
         end
         since = since + elapsed
         if since < 1 then return end
@@ -1862,15 +1935,12 @@ local function CreateScanButton()
             self:GetFontString():SetTextColor(1, 0.82, 0)
         end
     end)
+    b.ShowNotice = ShowScanNotice
     b:SetScript("OnEnter", tip)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    b:SetScript("OnClick", function(self, button)
-        if button == "RightButton" then
-            DB.auto = not DB.auto
-            Msg("automatic scanning %s.", DB.auto and "on" or "off")
-        else
-            TryScan(true)
-        end
+    b:SetScript("OnClick", function(self)
+        if self.fitpNotice then self.fitpNotice() end
+        TryScan(true)
         if GameTooltip:IsOwned(self) then tip(self) end
     end)
 end
@@ -1878,10 +1948,9 @@ end
 function H.AUCTION_HOUSE_SHOW()
     ahOpen = true
     CreateScanButton()
+    if scanButton then scanButton.ShowNotice(scanButton) end
     Log("auction house opened")
-    C_Timer.After(1, function() TryScan() end)
-    if ticker then ticker:Cancel() end
-    ticker = C_Timer.NewTicker(30, function() TryScan() end)
+    if ticker then ticker:Cancel(); ticker = nil end
     -- note in the scan log whenever the auction house goes busy / ready
     if readyTicker then readyTicker:Cancel() end
     local ready = C_AuctionHouse and C_AuctionHouse.IsThrottledMessageSystemReady
@@ -2893,8 +2962,7 @@ SlashCmdList.FITP = function(msg)
     elseif cmd == "scan" then
         if ahOpen then TryScan(true) else Msg("open the auction house first.") end
     elseif cmd == "auto" then
-        DB.auto = not DB.auto
-        Msg("automatic scanning %s.", DB.auto and "on" or "off")
+        Msg("automatic scans have been removed: click Full Scan on the auction house.")
     elseif cmd == "gold" then
         local total = 0
         for _, k in ipairs(SortedChars()) do
@@ -2939,6 +3007,6 @@ SlashCmdList.FITP = function(msg)
         end
         Msg("no character named %s.", arg)
     else
-        Msg("/fitp ledger  |  /fitp scan  |  /fitp auto  |  /fitp gold  |  /fitp deposit  |  /fitp withdraw  |  /fitp bags  |  /fitp forget Name[-Realm]")
+        Msg("/fitp ledger  |  /fitp scan  |  /fitp gold  |  /fitp deposit  |  /fitp withdraw  |  /fitp bags  |  /fitp forget Name[-Realm]")
     end
 end
