@@ -2259,16 +2259,16 @@ do
         expectCat, expectDetail, expectUntil = cat, detail, GetTime() + 3
     end
 
-    local ORDER = { "trade", "loot", "quest", "ah", "merchant", "train", "taxi", "guild", "mail" }
+    local ORDER = { "trade", "loot", "quest", "ah", "merchant", "train", "taxi", "guild", "mail", "npc" }
     local SOURCE = { trade = "Trade", loot = "Loot", quest = "Quest", ah = "Auction house",
         merchant = "Vendor", train = "Training", taxi = "Flight", guild = "Guild bank", mail = "Mail",
-        repair = "Repair", other = "Other" }
+        repair = "Repair", respec = "Respec", npc = "NPC service", spent = "Other spending", other = "Other" }
 
     -- things that only ever cost money: a gain in the same moment (selling
     -- right after repairing, say) isn't theirs
-    local SPEND_ONLY = { repair = true, taxi = true, train = true }
-    -- ...and repairs and flights are one payment each
-    local ONE_PAYMENT = { repair = true, taxi = true }
+    local SPEND_ONLY = { repair = true, taxi = true, train = true, respec = true, npc = true }
+    -- ...and repairs, flights and respecs are one payment each
+    local ONE_PAYMENT = { repair = true, taxi = true, respec = true }
 
     local function Context(delta)
         if expectCat and GetTime() < expectUntil and not (SPEND_ONLY[expectCat] and delta > 0) then
@@ -2277,9 +2277,11 @@ do
             return cat, detail
         end
         for _, w in ipairs(ORDER) do
-            if open[w] then return w, windowDetail[w] end
+            if open[w] and not (SPEND_ONLY[w] and delta > 0) then return w, windowDetail[w] end
         end
-        -- gold that arrives with no window open is your share of group loot
+        -- gold that arrives with no window open is your share of group loot;
+        -- gold that leaves is never loot
+        if delta < 0 then return "spent", nil end
         return "loot", nil
     end
 
@@ -2334,6 +2336,7 @@ do
         GUILDBANKFRAME_OPENED = { "guild", true }, GUILDBANKFRAME_CLOSED = { "guild", false },
         LOOT_OPENED = { "loot", true }, LOOT_CLOSED = { "loot", false },
         QUEST_COMPLETE = { "quest", true }, QUEST_FINISHED = { "quest", false },
+        GOSSIP_SHOW = { "npc", true }, GOSSIP_CLOSED = { "npc", false },
     }
     local INTERACTION = {}
     if Enum and Enum.PlayerInteractionType then
@@ -2362,6 +2365,9 @@ do
         elseif e == "QUEST_TURNED_IN" then
             local title = C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(arg)
             Expect("quest", title or windowDetail.quest)
+        elseif e == "CONFIRM_TALENT_WIPE" then
+            -- the talent reset popup is up; paying happens when you accept it
+            windowDetail.respec = NPCName()
         elseif e == "CHAT_MSG_MONEY" then
             Expect("loot", windowDetail.loot)
         elseif WINDOWS[e] then
@@ -2370,7 +2376,7 @@ do
                 if w == "trade" then windowDetail.trade = "with " .. (UnitName("NPC") or "?")
                 elseif w == "quest" then windowDetail.quest = GetTitleText and GetTitleText()
                 elseif w == "loot" then windowDetail.loot = UnitExists("target") and UnitIsDead("target") and UnitName("target") or nil
-                elseif w == "merchant" or w == "train" then windowDetail[w] = NPCName() end
+                elseif w == "merchant" or w == "train" or w == "npc" then windowDetail[w] = NPCName() end
             end
             open[w] = isOpen
             if AFTER[e] then Expect(AFTER[e], windowDetail[AFTER[e]]) end
@@ -2378,7 +2384,7 @@ do
     end)
     for e in pairs(WINDOWS) do pcall(ev.RegisterEvent, ev, e) end
     for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_MONEY", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
-        "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "QUEST_TURNED_IN", "CHAT_MSG_MONEY" }) do
+        "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "QUEST_TURNED_IN", "CHAT_MSG_MONEY", "CONFIRM_TALENT_WIPE" }) do
         pcall(ev.RegisterEvent, ev, e)
     end
 
@@ -2415,6 +2421,12 @@ do
         local name = GetTrainerServiceInfo and GetTrainerServiceInfo(i)
         Expect("train", name)
     end)
+    for _, t in ipairs({ _G, C_Talent or false }) do
+        Hook(t or nil, "ConfirmTalentWipe", function()
+            local at = windowDetail.respec
+            Expect("respec", "talents" .. (at and (" at " .. at) or ""))
+        end)
+    end
     Hook(_G, "TakeTaxiNode", function(i) Expect("taxi", "to " .. (TaxiNodeName and TaxiNodeName(i) or "?")) end)
     -- mail: auction house sales and refunds, or money from a player
     local function MailMoney(i)
