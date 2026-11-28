@@ -1862,7 +1862,31 @@ local function CreateScanButton()
         a:SetFromAlpha(1); a:SetToAlpha(0.25); a:SetDuration(0.6)
         ag:Play()
 
+        local message = "Prices aren't scanned automatically any more. Click Full Scan whenever you want fresh auction prices."
+        local function Done()
+            DB.noAutoNotice = true
+            ag:Stop(); glow:Hide()
+            if HelpTip and HelpTip.Hide then pcall(HelpTip.Hide, HelpTip, b, message) end
+            if b.fitpNoticeBox then b.fitpNoticeBox:Hide() end
+            b.fitpNotice = nil
+        end
+        b.fitpNotice = Done
+        -- the game's own gold-edged help bubble (with a "Got it" button and
+        -- an arrow at the button), where the client has it
+        if HelpTip and HelpTip.Show and HelpTip.Point and HelpTip.ButtonStyle then
+            local ok = pcall(HelpTip.Show, HelpTip, b, {
+                text = message,
+                buttonStyle = HelpTip.ButtonStyle.GotIt,
+                targetPoint = HelpTip.Point.TopEdgeCenter,
+                alignment = HelpTip.Alignment and HelpTip.Alignment.Right or nil,
+                offsetY = 4,
+                onAcknowledgeCallback = Done,
+                acknowledgeOnHide = false,
+            }, b)
+            if ok then return end
+        end
         local box = CreateFrame("Frame", nil, b, "TooltipBackdropTemplate")
+        b.fitpNoticeBox = box
         box:SetSize(280, 96)
         box:SetPoint("BOTTOMRIGHT", b, "TOPRIGHT", 0, 10)
         box:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -1881,12 +1905,7 @@ local function CreateScanButton()
         ok:SetSize(80, 20)
         ok:SetPoint("BOTTOMRIGHT", -10, 8)
         ok:SetText("Got it")
-        local function Done()
-            DB.noAutoNotice = true
-            ag:Stop(); glow:Hide(); box:Hide()
-        end
         ok:SetScript("OnClick", Done)
-        b.fitpNotice = Done
     end
     local ah = AuctionHouseFrame or AuctionFrame
     if scanButton or not ah then return end
