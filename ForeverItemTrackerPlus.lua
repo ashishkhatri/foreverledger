@@ -450,20 +450,10 @@ local function ProgressUI()
 end
 
 -- frac: 0..1 fills the bar, nil hides the fill. hideAfter: seconds, or nil to stay.
--- On the Sell tab? Posting doesn't work while a full scan is running (the
--- game's sell window errors when you click Post), so automatic scans wait
--- until you're off it, and the bar warns you if you go there mid-scan.
-local function SellOpen()
-    local ah = AuctionHouseFrame
-    if not ah then return false end
-    return (ah.CommoditiesSellFrame and ah.CommoditiesSellFrame:IsShown())
-        or (ah.ItemSellFrame and ah.ItemSellFrame:IsShown()) or false
-end
 
 local function ShowProgress(text, frac, hideAfter)
     local b = ProgressUI()
     if not b then return end
-    if scanning and SellOpen() then text = text .. "  |cffff8040posting after the scan|r" end
     b.text:SetText(text)
     if frac then
         b.fill:SetWidth(math.max(0.001, BAR_W * math.min(frac, 1)))
@@ -512,8 +502,8 @@ local function Process()
     Log("reading results: %d auctions", n)
     if n == 0 then
         scanning = false
-        Msg("the scan came back empty; it will retry later.")
-        ShowProgress("Scan came back empty; will retry", nil, 5)
+        Msg("the scan came back empty.")
+        ShowProgress("Scan came back empty", nil, 5)
         return
     end
     local items, byName, i, missing = {}, {}, 1, 0
@@ -522,8 +512,8 @@ local function Process()
         if not ahOpen or (getN() or 0) ~= n then
             Log("interrupted at %d/%d: AH open=%s, count now %s", i, n, tostring(ahOpen), tostring(getN()))
             scanning = false
-            Msg("scan interrupted; it will retry later.")
-            ShowProgress("Scan interrupted; will retry", nil, 5)
+            Msg("the scan was interrupted.")
+            ShowProgress("Scan interrupted", nil, 5)
             return
         end
         ShowProgress(string.format("Scanning: reading auctions  %d%%", math.floor((i - 1) / n * 100)), (i - 1) / n)
@@ -637,9 +627,9 @@ local function TryScan(manual)
             awaiting, scanning = false, false
             p.asked = prevAsked
             StopWaiting()
-            Msg("the server didn't respond to the scan. You can click Full Scan again.")
+            Msg("the server didn't respond to the scan; you can scan again now.")
             Log("no data after 30s: the server ignored the request")
-            ShowProgress("Server didn't respond; you can scan again", nil, 5)
+            ShowProgress("Server didn't respond; you can scan again now", nil, 5)
             return
         end
         if n ~= lastN then
@@ -662,7 +652,7 @@ local function TryScan(manual)
             StopWaiting()
             Msg("the scan didn't finish within %d minutes.", SCAN_TIMEOUT / 60)
             Log("timed out after %ds with no results event", SCAN_TIMEOUT)
-            ShowProgress("Scan timed out", nil, 5)
+            ShowProgress("Scan didn't finish", nil, 5)
         end
     end)
 end
