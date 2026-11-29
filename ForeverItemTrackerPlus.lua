@@ -583,6 +583,15 @@ local function TryScan(manual)
         why("within the server's 15 minute cooldown")
         return
     end
+    -- for a moment after the auction house opens (and while a search is in
+    -- flight) it isn't taking requests, and a scan asked for then is dropped
+    if C_AuctionHouse and C_AuctionHouse.IsThrottledMessageSystemReady
+        and not C_AuctionHouse.IsThrottledMessageSystemReady() then
+        Msg("the auction house is still loading; click Full Scan again in a moment.")
+        why("auction house not ready for requests")
+        return
+    end
+    local prevAsked = p.asked
     if QueryAuctionItems then
         local _, canAll = CanSendAuctionQuery()
         if not canAll then
@@ -622,6 +631,17 @@ local function TryScan(manual)
         sinceCheck = sinceCheck + 0.25
         if sinceCheck < 1 then return end
         sinceCheck = 0
+        -- nothing at all after 30 seconds: the server ignored the request.
+        -- Stop, and don't count it toward the 15 minute wait.
+        if awaiting and n == startN and Elapsed() >= 30 then
+            awaiting, scanning = false, false
+            p.asked = prevAsked
+            StopWaiting()
+            Msg("the server didn't respond to the scan. You can click Full Scan again.")
+            Log("no data after 30s: the server ignored the request")
+            ShowProgress("Server didn't respond; you can scan again", nil, 5)
+            return
+        end
         if n ~= lastN then
             Log("receiving: %d auctions so far", n)
             lastN, steady = n, 0
@@ -640,9 +660,9 @@ local function TryScan(manual)
         if awaiting and scanStart == token then
             awaiting, scanning = false, false
             StopWaiting()
-            Msg("the server didn't answer within %d minutes; will retry.", SCAN_TIMEOUT / 60)
+            Msg("the scan didn't finish within %d minutes.", SCAN_TIMEOUT / 60)
             Log("timed out after %ds with no results event", SCAN_TIMEOUT)
-            ShowProgress("Scan timed out; will retry", nil, 5)
+            ShowProgress("Scan timed out", nil, 5)
         end
     end)
 end
@@ -1944,6 +1964,10 @@ local function CreateScanButton()
         local wait = p and p.asked and SERVER_COOLDOWN - (time() - p.asked)
         if scanning then
             self:SetText("Scanning...")
+            self:GetFontString():SetTextColor(0.6, 0.6, 0.6)
+        elseif C_AuctionHouse and C_AuctionHouse.IsThrottledMessageSystemReady
+            and not C_AuctionHouse.IsThrottledMessageSystemReady() then
+            self:SetText("Full Scan")                       -- not taking requests yet
             self:GetFontString():SetTextColor(0.6, 0.6, 0.6)
         elseif wait and wait > 0 then
             self:SetText(wait >= 60 and string.format("Scan in %dm", math.ceil(wait / 60))
