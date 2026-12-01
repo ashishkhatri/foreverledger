@@ -3571,11 +3571,27 @@ SlashCmdList.FITP = function(msg)
 end
 
 -- The vendor's Sell All Junk button: skip the "are you sure?" and sell straight away.
-if StaticPopup_Show and StaticPopup_Hide and C_MerchantFrame and C_MerchantFrame.SellAllJunkItems then
-    hooksecurefunc("StaticPopup_Show", function(which)
-        if which == "SELL_ALL_JUNK_ITEMS" then
-            StaticPopup_Hide(which)
+-- Whatever the popup is called, once the button has been clicked: sell, and
+-- close any junk confirmation that came up.
+if C_MerchantFrame and C_MerchantFrame.SellAllJunkItems then
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("MERCHANT_SHOW")
+    f:SetScript("OnEvent", function(self)
+        local b = MerchantSellAllJunkButton
+        if not b or b.fitpJunk then return end
+        b.fitpJunk = true
+        self:UnregisterAllEvents()
+        b:HookScript("OnClick", function()
+            for i = 1, 4 do
+                local pop = _G["StaticPopup" .. i]
+                local which = pop and pop:IsShown() and pop.which
+                local text = pop and pop:IsShown() and pop.Text and pop.Text.GetText and pop.Text:GetText()
+                if (type(which) == "string" and which:find("JUNK"))
+                    or (type(text) == "string" and text:find("junk items")) then
+                    pop:Hide()
+                end
+            end
             C_MerchantFrame.SellAllJunkItems()
-        end
+        end)
     end)
 end
