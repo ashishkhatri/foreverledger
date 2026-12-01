@@ -2955,6 +2955,50 @@ do
         return steps
     end
 
+    -- A smooth line through each day's price (monotone, so it never swings
+    -- past a real price), as points every few pixels: { x, y }.
+    function Hist.Curve(steps, start, days, X, Y, W)
+        local today = start + days - 1
+        local kx, ky = {}, {}
+        local si = 1
+        for d = start, today do
+            while steps[si] and d >= steps[si][2] do si = si + 1 end
+            local st = steps[si]
+            if st and d >= st[1] then
+                if #kx == 0 then kx[1], ky[1] = X(d), Y(st[3]) end     -- from the left edge of the first day
+                kx[#kx + 1], ky[#ky + 1] = X(d + 0.5), Y(st[3])
+            end
+        end
+        if #kx == 0 then return {} end
+        kx[#kx + 1], ky[#ky + 1] = W, ky[#ky]                          -- to the right edge
+        local n, dx, m, t = #kx, {}, {}, {}
+        for i = 1, n - 1 do
+            dx[i] = kx[i + 1] - kx[i]
+            m[i] = dx[i] > 0 and (ky[i + 1] - ky[i]) / dx[i] or 0
+        end
+        t[1], t[n] = 0, 0
+        for i = 2, n - 1 do
+            if m[i - 1] * m[i] <= 0 then t[i] = 0 else
+                local w1, w2 = 2 * dx[i] + dx[i - 1], dx[i] + 2 * dx[i - 1]
+                t[i] = (w1 + w2) / (w1 / m[i - 1] + w2 / m[i])
+            end
+        end
+        local out = { { kx[1], ky[1] } }
+        for i = 1, n - 1 do
+            local h = dx[i]
+            if h > 0 then
+                local segs = math.max(1, math.ceil(h / 3))
+                for k = 1, segs do
+                    local u = k / segs
+                    local u2, u3 = u * u, u * u * u
+                    out[#out + 1] = { kx[i] + u * h, (2 * u3 - 3 * u2 + 1) * ky[i] + (u3 - 2 * u2 + u) * h * t[i]
+                        + (3 * u2 - 2 * u3) * ky[i + 1] + (u3 - u2) * h * t[i + 1] }
+                end
+            end
+        end
+        return out
+    end
+
     -- A small graph of the last 7 days under the AH price on item tooltips,
     -- once an item has more than one recorded price. It sits over blank
     -- tooltip lines added for it.
@@ -2979,17 +3023,17 @@ do
             end
             ln:SetStartPoint("BOTTOMLEFT", g, x1, y1); ln:SetEndPoint("BOTTOMLEFT", g, x2, y2); ln:Show()
         end
-        for i, st in ipairs(g.steps) do
-            local x1, x2, y = X(st[1]), X(st[2]), Y(st[3])
+        local pts = Hist.Curve(g.steps, g.start, g.days, X, Y, W)
+        for i = 2, #pts do
+            local a, b = pts[i - 1], pts[i]
             local f = g.fills[i]
             if not f then f = g:CreateTexture(nil, "BORDER"); f:SetColorTexture(1, 0.82, 0, 0.12); g.fills[i] = f end
-            f:ClearAllPoints(); f:SetPoint("BOTTOMLEFT", x1, 0); f:SetSize(math.max(1, x2 - x1), math.max(1, y)); f:Show()
-            Line(x1, y, x2, y)
-            local nxt = g.steps[i + 1]
-            if nxt then Line(x2, y, x2, Y(nxt[3])) end
+            f:ClearAllPoints(); f:SetPoint("BOTTOMLEFT", a[1], 0)
+            f:SetSize(math.max(0.5, b[1] - a[1]), math.max(1, (a[2] + b[2]) / 2)); f:Show()
+            Line(a[1], a[2], b[1], b[2])
         end
-        local last = g.steps[#g.steps]
-        g.dot:ClearAllPoints(); g.dot:SetPoint("CENTER", g, "BOTTOMLEFT", X(last[2]), Y(last[3]))
+        local last = pts[#pts]
+        if last then g.dot:ClearAllPoints(); g.dot:SetPoint("CENTER", g, "BOTTOMLEFT", last[1] - 2, last[2]) end
     end
     function Hist.Mini(tt, id)
         local name = tt.GetName and tt:GetName()
@@ -3282,23 +3326,24 @@ do
                 l:ClearAllPoints(); l:SetPoint("TOP", plot, "BOTTOMLEFT", X(d + 0.5), -4)
                 l:SetText(date("%b %d", d * 86400 + 43200))
             end
-            -- the steps: a shaded area and a gold line, with a riser at each change
+            -- a smooth gold line through each day's price, shaded underneath
             local function Line(x1, y1, x2, y2)
                 local ln = Get("lines", function() local t = plot:CreateLine(nil, "ARTWORK"); t:SetThickness(2); return t end)
                 ln:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
                 ln:SetStartPoint("BOTTOMLEFT", plot, x1, y1); ln:SetEndPoint("BOTTOMLEFT", plot, x2, y2)
             end
-            for i, st in ipairs(steps) do
-                local x1, x2, y = X(st[1]), X(st[2]), Y(st[3])
+            local pts = Hist.Curve(steps, start, days, X, Y, W)
+            for i = 2, #pts do
+                local a, b = pts[i - 1], pts[i]
                 local f = Get("fills", function() return plot:CreateTexture(nil, "BORDER") end)
                 f:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.12)
-                f:ClearAllPoints(); f:SetPoint("BOTTOMLEFT", x1, 0); f:SetSize(math.max(1, x2 - x1), math.max(1, y))
-                Line(x1, y, x2, y)
-                local nxt = steps[i + 1]
-                if nxt then Line(x2, y, x2, Y(nxt[3])) end
+                f:ClearAllPoints(); f:SetPoint("BOTTOMLEFT", a[1], 0)
+                f:SetSize(math.max(0.5, b[1] - a[1]), math.max(1, (a[2] + b[2]) / 2))
+                Line(a[1], a[2], b[1], b[2])
             end
             local last = steps[#steps]
-            dot:ClearAllPoints(); dot:SetPoint("CENTER", plot, "BOTTOMLEFT", X(last[2]), Y(last[3])); dot:Show()
+            local lp = pts[#pts]
+            dot:ClearAllPoints(); dot:SetPoint("CENTER", plot, "BOTTOMLEFT", lp[1] - 3, lp[2]); dot:Show()
             local first = steps[1][3]
             local change = first > 0 and (last[3] - first) / first * 100 or 0
             stats:SetText(string.format("Low %s     High %s     Average %s     Change %s%.0f%%|r",
