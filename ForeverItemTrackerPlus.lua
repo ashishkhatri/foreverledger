@@ -2955,6 +2955,13 @@ do
         return steps
     end
 
+    -- lines and shading drawn at exact positions, not rounded to whole
+    -- pixels (rounding is what makes a curve look jagged)
+    function Hist.Soft(o)
+        if o.SetSnapToPixelGrid then o:SetSnapToPixelGrid(false) end
+        if o.SetTexelSnappingBias then o:SetTexelSnappingBias(0) end
+        return o
+    end
     -- A smooth line through each day's price (monotone, so it never swings
     -- past a real price), as points every few pixels: { x, y }.
     function Hist.Curve(steps, start, days, X, Y, W)
@@ -2987,7 +2994,7 @@ do
         for i = 1, n - 1 do
             local h = dx[i]
             if h > 0 then
-                local segs = math.max(1, math.ceil(h / 3))
+                local segs = math.max(1, math.ceil(h / 2))
                 for k = 1, segs do
                     local u = k / segs
                     local u2, u3 = u * u, u * u * u
@@ -3018,7 +3025,7 @@ do
             nl = nl + 1
             local ln = g.lines[nl]
             if not ln then
-                ln = g:CreateLine(nil, "ARTWORK"); ln:SetThickness(1.5); ln:SetColorTexture(1, 0.82, 0, 1)
+                ln = Hist.Soft(g:CreateLine(nil, "ARTWORK")); ln:SetThickness(2); ln:SetColorTexture(1, 0.82, 0, 1)
                 g.lines[nl] = ln
             end
             ln:SetStartPoint("BOTTOMLEFT", g, x1, y1); ln:SetEndPoint("BOTTOMLEFT", g, x2, y2); ln:Show()
@@ -3027,7 +3034,7 @@ do
         for i = 2, #pts do
             local a, b = pts[i - 1], pts[i]
             local f = g.fills[i]
-            if not f then f = g:CreateTexture(nil, "BORDER"); f:SetColorTexture(1, 0.82, 0, 0.12); g.fills[i] = f end
+            if not f then f = Hist.Soft(g:CreateTexture(nil, "BORDER")); f:SetColorTexture(1, 0.82, 0, 0.12); g.fills[i] = f end
             f:ClearAllPoints(); f:SetPoint("BOTTOMLEFT", a[1], 0)
             f:SetSize(math.max(0.5, b[1] - a[1]), math.max(1, (a[2] + b[2]) / 2)); f:Show()
             Line(a[1], a[2], b[1], b[2])
@@ -3326,14 +3333,14 @@ do
             end
             -- a smooth gold line through each day's price, shaded underneath
             local function Line(x1, y1, x2, y2)
-                local ln = Get("lines", function() local t = plot:CreateLine(nil, "ARTWORK"); t:SetThickness(2); return t end)
+                local ln = Get("lines", function() local t = Hist.Soft(plot:CreateLine(nil, "ARTWORK")); t:SetThickness(2.5); return t end)
                 ln:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
                 ln:SetStartPoint("BOTTOMLEFT", plot, x1, y1); ln:SetEndPoint("BOTTOMLEFT", plot, x2, y2)
             end
             local pts = Hist.Curve(steps, start, days, X, Y, W)
             for i = 2, #pts do
                 local a, b = pts[i - 1], pts[i]
-                local f = Get("fills", function() return plot:CreateTexture(nil, "BORDER") end)
+                local f = Get("fills", function() return Hist.Soft(plot:CreateTexture(nil, "BORDER")) end)
                 f:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.12)
                 f:ClearAllPoints(); f:SetPoint("BOTTOMLEFT", a[1], 0)
                 f:SetSize(math.max(0.5, b[1] - a[1]), math.max(1, (a[2] + b[2]) / 2))
