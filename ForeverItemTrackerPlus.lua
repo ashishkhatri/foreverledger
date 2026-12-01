@@ -3005,32 +3005,19 @@ do
         g.dot:ClearAllPoints(); g.dot:SetPoint("CENTER", g, "BOTTOMLEFT", X(last[2]), Y(last[3]))
     end
     function Hist.Mini(tt, id)
-        local dbgKey = tostring(id)
-        local function dbg(fmt, ...)                -- TEMP: why there's no graph
-            if Hist.lastDbg == dbgKey and GetTime() - (Hist.lastDbgT or 0) < 3 then return end
-            Hist.lastDbg, Hist.lastDbgT = dbgKey, GetTime()
-            Msg("[graph debug] item %s (%s), key %s: " .. fmt, tostring(id), type(id), tostring(priceKey), ...)
-        end
         local name = tt.GetName and tt:GetName()
-        if not name or not tt.NumLines then dbg("tooltip has no name (%s)", tostring(name)); return end
+        if not name or not tt.NumLines then return end
         local series = Hist.Series(id)
-        local p = DB.prices[priceKey]
-        if #series < 2 then
-            dbg("%d recorded prices; hist table %s; entry %s", #series, tostring(p and p.hist ~= nil),
-                tostring(p and p.hist and p.hist[id] and #p.hist[id]))
-            return
-        end
+        if #series < 2 then return end
         local days = 30
         local today = Hist.Day(time())
         local start = today - days + 1
         local steps = Hist.Steps(series, start, today)
-        if #steps == 0 then dbg("no steps; today %s, first %s, last %s", today, series[1][1], series[#series][1]); return end
-        dbg("drawing %d steps on %s", #steps, name)
+        if #steps == 0 then return end
         local lo, hi = math.huge, 0
         for _, st in ipairs(steps) do lo, hi = math.min(lo, st[3]), math.max(hi, st[3]) end
         local first = tt:NumLines() + 1
         for _ = 1, 3 do tt:AddLine(" ") end
-        local lastLine = tt:NumLines()
         tt:AddDoubleLine("|cff80808030 days|r", "|cff808080low|r " .. Coin(lo) .. "  |cff808080high|r " .. Coin(hi),
             1, 1, 1, 1, 1, 1)
         local g = tt.fitpGraph
@@ -3045,10 +3032,8 @@ do
             g.dot:SetSize(4, 4); g.dot:SetColorTexture(1, 1, 1, 1)
             -- the tooltip only settles its size once shown: fit to it then
             g:SetScript("OnUpdate", function(self)
-                local a, b = self.top, self.bottom
-                if not (a and b and a:GetTop() and b:GetBottom()) then return end
-                local w = tt:GetWidth() - 20
-                local h = a:GetTop() - b:GetBottom() - 4
+                local w = math.floor(tt:GetWidth() - 20 + 0.5)
+                local h = 34                        -- the three blank lines it sits over
                 if w ~= self.w or h ~= self.h then
                     self.w, self.h = w, h
                     self:SetSize(w, h)
@@ -3057,13 +3042,14 @@ do
             end)
             tt:HookScript("OnTooltipCleared", function(self) self.fitpGraph:Hide() end)
         end
-        g.top, g.bottom = _G[name .. "TextLeft" .. first], _G[name .. "TextLeft" .. lastLine]
-        if not (g.top and g.bottom) then return end
+        local top = _G[name .. "TextLeft" .. first]
+        if not top then return end
         g:ClearAllPoints()
-        g:SetPoint("TOPLEFT", g.top, "TOPLEFT", 0, -2)
-        g.steps, g.start, g.days, g.lo, g.hi = steps, start, days, lo, hi
-        g.w, g.h = nil, nil
-        g:SetSize(1, 1)
+        g:SetPoint("TOPLEFT", top, "TOPLEFT", 0, -2)
+        -- the tooltip rebuilds itself every so often: only redraw if something changed
+        local same = g.id == id and g.lo == lo and g.hi == hi and g.nsteps == #steps and g:IsShown()
+        g.steps, g.start, g.days, g.lo, g.hi, g.id, g.nsteps = steps, start, days, lo, hi, id, #steps
+        if not same then g.w = nil end
         g:Show()
     end
     function Hist.Series(id)
