@@ -2971,6 +2971,18 @@ do
         ln:SetThickness(width)
         return ln
     end
+    -- each short piece overlaps its neighbours a little, so there's no notch
+    -- on the outside of a bend where two pieces meet
+    function Hist.Place(ln, parent, x1, y1, x2, y2)
+        local dx, dy = x2 - x1, y2 - y1
+        local len = math.sqrt(dx * dx + dy * dy)
+        if len > 0 then
+            local e = 1.2 / len
+            x1, y1, x2, y2 = x1 - dx * e, y1 - dy * e, x2 + dx * e, y2 + dy * e
+        end
+        ln:SetStartPoint("BOTTOMLEFT", parent, x1, y1)
+        ln:SetEndPoint("BOTTOMLEFT", parent, x2, y2)
+    end
     -- A smooth line through each day's price (monotone, so it never swings
     -- past a real price), as points every few pixels: { x, y }.
     function Hist.Curve(steps, start, days, X, Y, W)
@@ -3037,7 +3049,7 @@ do
                 ln = Hist.Pen(g:CreateLine(nil, "ARTWORK"), 3.5)
                 g.lines[nl] = ln
             end
-            ln:SetStartPoint("BOTTOMLEFT", g, x1, y1); ln:SetEndPoint("BOTTOMLEFT", g, x2, y2); ln:Show()
+            Hist.Place(ln, g, x1, y1, x2, y2); ln:Show()
         end
         local pts = Hist.Curve(g.steps, g.start, g.days, X, Y, W)
         for i = 2, #pts do
@@ -3343,7 +3355,7 @@ do
             -- a smooth gold line through each day's price, shaded underneath
             local function Line(x1, y1, x2, y2)
                 local ln = Get("lines", function() return Hist.Pen(plot:CreateLine(nil, "ARTWORK"), 4.5) end)
-                ln:SetStartPoint("BOTTOMLEFT", plot, x1, y1); ln:SetEndPoint("BOTTOMLEFT", plot, x2, y2)
+                Hist.Place(ln, plot, x1, y1, x2, y2)
             end
             local pts = Hist.Curve(steps, start, days, X, Y, W)
             for i = 2, #pts do
