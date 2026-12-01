@@ -3569,3 +3569,13 @@ SlashCmdList.FITP = function(msg)
         Msg("/fitp ledger  |  /fitp scan  |  /fitp gold  |  /fitp deposit  |  /fitp withdraw  |  /fitp bags  |  /fitp forget Name[-Realm]")
     end
 end
+
+-- The vendor's Sell All Junk button: skip the "are you sure?" and sell straight away.
+if StaticPopup_Show and StaticPopup_Hide and C_MerchantFrame and C_MerchantFrame.SellAllJunkItems then
+    hooksecurefunc("StaticPopup_Show", function(which)
+        if which == "SELL_ALL_JUNK_ITEMS" then
+            StaticPopup_Hide(which)
+            C_MerchantFrame.SellAllJunkItems()
+        end
+    end)
+end
