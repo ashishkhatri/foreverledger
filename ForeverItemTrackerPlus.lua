@@ -3049,8 +3049,6 @@ do
         for _, st in ipairs(steps) do lo, hi = math.min(lo, st[3]), math.max(hi, st[3]) end
         local first = tt:NumLines() + 1
         for _ = 1, 3 do tt:AddLine(" ") end
-        tt:AddDoubleLine("|cff8080807 days|r", "|cff808080low|r " .. Coin(lo) .. "  |cff808080high|r " .. Coin(hi),
-            1, 1, 1, 1, 1, 1)
         local g = tt.fitpGraph
         if not g then
             g = CreateFrame("Frame", nil, tt)
