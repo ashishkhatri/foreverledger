@@ -873,6 +873,7 @@ local function AddItemLines(tt, id)
         local label = "AH" .. StackTag(n) .. " " .. (age > STALE and "|cffff3333" or "|cff808080") .. Ago(age) .. "|r"
         local v = p.items[id]
         tt:AddDoubleLine(label, v and Coin(v * n) or "|cff808080none listed|r", 1, .82, 0, 1, 1, 1)
+        Hist.Mini(tt, id)
         AddDisenchantLine(tt, id)
         AddCrateLine(tt, id)
         AddWritLine(tt, id)
@@ -2950,8 +2951,108 @@ do
     end
     -- the first time: start the history from the prices already scanned
     function Hist.Seed(p)
-        if p.hist or not p.items or not p.time then return end
-        Hist.Record(p, p.items, p.time)
+        if p.histSeeded or not p.items or not p.time then return end
+        p.hist = p.hist or {}
+        local day = Hist.Day(p.time)
+        for id, v in pairs(p.items) do
+            if not p.hist[id] then p.hist[id] = day .. "," .. v end
+        end
+        p.histSeeded = true
+    end
+    -- the steps of a price line between two days: { from, to, price }, each
+    -- price from its day until the next change
+    function Hist.Steps(series, start, today)
+        local steps = {}
+        for i, e in ipairs(series) do
+            local from, to = e[1], (series[i + 1] and series[i + 1][1] or today + 1)
+            if to > start then steps[#steps + 1] = { math.max(from, start), to, e[2] } end
+        end
+        return steps
+    end
+
+    -- A small graph of the last 30 days under the AH price on item tooltips,
+    -- once an item has more than one recorded price. It sits over blank
+    -- tooltip lines added for it.
+    local function MiniDraw(g)
+        local W, Hh = g:GetWidth(), g:GetHeight()
+        if W < 10 or Hh < 5 then return end
+        for _, o in ipairs(g.lines) do o:Hide() end
+        for _, o in ipairs(g.fills) do o:Hide() end
+        local pad = math.max((g.hi - g.lo) * 0.15, g.hi * 0.05, 1)
+        local ymin, ymax = math.max(0, g.lo - pad), g.hi + pad
+        local function X(d) return (d - g.start) / g.days * W end
+        local function Y(v) return (v - ymin) / (ymax - ymin) * Hh end
+        local nl = 0
+        local function Line(x1, y1, x2, y2)
+            nl = nl + 1
+            local ln = g.lines[nl]
+            if not ln then
+                ln = g:CreateLine(nil, "ARTWORK"); ln:SetThickness(1.5); ln:SetColorTexture(1, 0.82, 0, 1)
+                g.lines[nl] = ln
+            end
+            ln:SetStartPoint("BOTTOMLEFT", g, x1, y1); ln:SetEndPoint("BOTTOMLEFT", g, x2, y2); ln:Show()
+        end
+        for i, st in ipairs(g.steps) do
+            local x1, x2, y = X(st[1]), X(st[2]), Y(st[3])
+            local f = g.fills[i]
+            if not f then f = g:CreateTexture(nil, "BORDER"); f:SetColorTexture(1, 0.82, 0, 0.12); g.fills[i] = f end
+            f:ClearAllPoints(); f:SetPoint("BOTTOMLEFT", x1, 0); f:SetSize(math.max(1, x2 - x1), math.max(1, y)); f:Show()
+            Line(x1, y, x2, y)
+            local nxt = g.steps[i + 1]
+            if nxt then Line(x2, y, x2, Y(nxt[3])) end
+        end
+        local last = g.steps[#g.steps]
+        g.dot:ClearAllPoints(); g.dot:SetPoint("CENTER", g, "BOTTOMLEFT", X(last[2]), Y(last[3]))
+    end
+    function Hist.Mini(tt, id)
+        local name = tt.GetName and tt:GetName()
+        if not name or not tt.NumLines then return end
+        local series = Hist.Series(id)
+        if #series < 2 then return end
+        local days = 30
+        local today = Hist.Day(time())
+        local start = today - days + 1
+        local steps = Hist.Steps(series, start, today)
+        if #steps == 0 then return end
+        local lo, hi = math.huge, 0
+        for _, st in ipairs(steps) do lo, hi = math.min(lo, st[3]), math.max(hi, st[3]) end
+        local first = tt:NumLines() + 1
+        for _ = 1, 3 do tt:AddLine(" ") end
+        local lastLine = tt:NumLines()
+        tt:AddDoubleLine("|cff80808030 days|r", "|cff808080low|r " .. Coin(lo) .. "  |cff808080high|r " .. Coin(hi),
+            1, 1, 1, 1, 1, 1)
+        local g = tt.fitpGraph
+        if not g then
+            g = CreateFrame("Frame", nil, tt)
+            tt.fitpGraph = g
+            g.lines, g.fills = {}, {}
+            local base = g:CreateTexture(nil, "ARTWORK")
+            base:SetColorTexture(1, 1, 1, 0.2); base:SetHeight(1)
+            base:SetPoint("BOTTOMLEFT"); base:SetPoint("BOTTOMRIGHT")
+            g.dot = g:CreateTexture(nil, "OVERLAY")
+            g.dot:SetSize(4, 4); g.dot:SetColorTexture(1, 1, 1, 1)
+            -- the tooltip only settles its size once shown: fit to it then
+            g:SetScript("OnUpdate", function(self)
+                local a, b = self.top, self.bottom
+                if not (a and b and a:GetTop() and b:GetBottom()) then return end
+                local w = tt:GetWidth() - 20
+                local h = a:GetTop() - b:GetBottom() - 4
+                if w ~= self.w or h ~= self.h then
+                    self.w, self.h = w, h
+                    self:SetSize(w, h)
+                    MiniDraw(self)
+                end
+            end)
+            tt:HookScript("OnTooltipCleared", function(self) self.fitpGraph:Hide() end)
+        end
+        g.top, g.bottom = _G[name .. "TextLeft" .. first], _G[name .. "TextLeft" .. lastLine]
+        if not (g.top and g.bottom) then return end
+        g:ClearAllPoints()
+        g:SetPoint("TOPLEFT", g.top, "TOPLEFT", 0, -2)
+        g.steps, g.start, g.days, g.lo, g.hi = steps, start, days, lo, hi
+        g.w, g.h = nil, nil
+        g:SetSize(1, 1)
+        g:Show()
     end
     function Hist.Series(id)
         local p = DB.prices[priceKey]
@@ -3156,11 +3257,7 @@ do
             local today = Hist.Day(time())
             local start = today - days + 1
             -- the steps in the window: each price from its day until the next change
-            local steps = {}
-            for i, e in ipairs(series) do
-                local from, to = e[1], (series[i + 1] and series[i + 1][1] or today + 1)
-                if to > start then steps[#steps + 1] = { math.max(from, start), to, e[2] } end
-            end
+            local steps = Hist.Steps(series, start, today)
             if #steps == 0 then
                 empty:SetText("No prices in the last " .. days .. " days.")
                 empty:Show()
