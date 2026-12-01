@@ -791,7 +791,7 @@ local function AddVendorLine(tt, id)
     if not sellMoved then return end
     local price = VendorEach(tt, id)
     if price and price > 0 then
-        tt:AddDoubleLine("Vendor", Coin(price), 1, .82, 0, 1, 1, 1)
+        tt:AddDoubleLine("Vendor |cff808080each|r", Coin(price), 1, .82, 0, 1, 1, 1)
     end
 end
 
@@ -855,7 +855,7 @@ local function AddItemLines(tt, id)
     local p = DB.prices[priceKey]
     if p and p.time then
         local age = time() - p.time
-        local label = "AH ".. (age > STALE and "|cffff3333" or "|cff808080") .. Ago(age) .. "|r"
+        local label = "AH |cff808080each|r ".. (age > STALE and "|cffff3333" or "|cff808080") .. Ago(age) .. "|r"
         local v = p.items[id]
         tt:AddDoubleLine(label, v and Coin(v) or "|cff808080none listed|r", 1, .82, 0, 1, 1, 1)
         Hist.Mini(tt, id)
