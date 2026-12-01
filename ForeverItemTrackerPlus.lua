@@ -2959,8 +2959,10 @@ do
     -- once an item has more than one recorded price. It sits over blank
     -- tooltip lines added for it.
     local function MiniDraw(g)
-        local W, Hh = g:GetWidth(), g:GetHeight()
-        if W < 10 or Hh < 5 then return end
+        -- our own numbers: the game can hand back a tooltip's size as a
+        -- "secret" value that addons may not compare
+        local W, Hh = g.w, g.h
+        if not (W and Hh) or W < 10 or Hh < 5 then return end
         for _, o in ipairs(g.lines) do o:Hide() end
         for _, o in ipairs(g.fills) do o:Hide() end
         local pad = math.max((g.hi - g.lo) * 0.15, g.hi * 0.05, 1)
@@ -3017,7 +3019,13 @@ do
             g.dot:SetSize(4, 4); g.dot:SetColorTexture(1, 1, 1, 1)
             -- the tooltip only settles its size once shown: fit to it then
             g:SetScript("OnUpdate", function(self)
-                local w = math.floor(tt:GetWidth() - 20 + 0.5)
+                local tw = tt:GetWidth()
+                local w
+                if issecretvalue and issecretvalue(tw) then
+                    w = self.w or 230               -- size hidden from addons: keep the last one
+                else
+                    w = math.floor(tw - 20 + 0.5)
+                end
                 local h = 34                        -- the three blank lines it sits over
                 if w ~= self.w or h ~= self.h then
                     self.w, self.h = w, h
