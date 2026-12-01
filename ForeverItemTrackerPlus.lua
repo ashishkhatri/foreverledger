@@ -3005,15 +3005,27 @@ do
         g.dot:ClearAllPoints(); g.dot:SetPoint("CENTER", g, "BOTTOMLEFT", X(last[2]), Y(last[3]))
     end
     function Hist.Mini(tt, id)
+        local dbgKey = tostring(id)
+        local function dbg(fmt, ...)                -- TEMP: why there's no graph
+            if Hist.lastDbg == dbgKey and GetTime() - (Hist.lastDbgT or 0) < 3 then return end
+            Hist.lastDbg, Hist.lastDbgT = dbgKey, GetTime()
+            Msg("[graph debug] item %s (%s), key %s: " .. fmt, tostring(id), type(id), tostring(priceKey), ...)
+        end
         local name = tt.GetName and tt:GetName()
-        if not name or not tt.NumLines then return end
+        if not name or not tt.NumLines then dbg("tooltip has no name (%s)", tostring(name)); return end
         local series = Hist.Series(id)
-        if #series < 2 then return end
+        local p = DB.prices[priceKey]
+        if #series < 2 then
+            dbg("%d recorded prices; hist table %s; entry %s", #series, tostring(p and p.hist ~= nil),
+                tostring(p and p.hist and p.hist[id] and #p.hist[id]))
+            return
+        end
         local days = 30
         local today = Hist.Day(time())
         local start = today - days + 1
         local steps = Hist.Steps(series, start, today)
-        if #steps == 0 then return end
+        if #steps == 0 then dbg("no steps; today %s, first %s, last %s", today, series[1][1], series[#series][1]); return end
+        dbg("drawing %d steps on %s", #steps, name)
         local lo, hi = math.huge, 0
         for _, st in ipairs(steps) do lo, hi = math.min(lo, st[3]), math.max(hi, st[3]) end
         local first = tt:NumLines() + 1
