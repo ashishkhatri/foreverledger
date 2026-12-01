@@ -2970,7 +2970,7 @@ do
         return steps
     end
 
-    -- A small graph of the last 30 days under the AH price on item tooltips,
+    -- A small graph of the last 7 days under the AH price on item tooltips,
     -- once an item has more than one recorded price. It sits over blank
     -- tooltip lines added for it.
     local function MiniDraw(g)
@@ -3009,7 +3009,7 @@ do
         if not name or not tt.NumLines then return end
         local series = Hist.Series(id)
         if #series < 2 then return end
-        local days = 30
+        local days = 7
         local today = Hist.Day(time())
         local start = today - days + 1
         local steps = Hist.Steps(series, start, today)
@@ -3018,7 +3018,7 @@ do
         for _, st in ipairs(steps) do lo, hi = math.min(lo, st[3]), math.max(hi, st[3]) end
         local first = tt:NumLines() + 1
         for _ = 1, 3 do tt:AddLine(" ") end
-        tt:AddDoubleLine("|cff80808030 days|r", "|cff808080low|r " .. Coin(lo) .. "  |cff808080high|r " .. Coin(hi),
+        tt:AddDoubleLine("|cff8080807 days|r", "|cff808080low|r " .. Coin(lo) .. "  |cff808080high|r " .. Coin(hi),
             1, 1, 1, 1, 1, 1)
         local g = tt.fitpGraph
         if not g then
