@@ -4,7 +4,7 @@
 local ADDON = ...
 local PREFIX = "|cff33ff99Forever Item Tracker PLUS|r: "
 local STALE = 12 * 3600        -- scan age shown in red after this many seconds
-local MIN_RESCAN = 60 * 60     -- automatic scans at most once an hour
+local Hist = {}                -- price history (functions defined with the ledger)
 local SERVER_COOLDOWN = 15 * 60 -- the server ignores full scans closer together than this
 
 local DB, me, realm, priceKey
@@ -539,6 +539,7 @@ local function Process()
         else
             local p = Prices()
             p.items, p.byName, p.time = items, byName, time()
+            Hist.Record(p, items, p.time)
             scanning = false
             local k = 0
             for _ in pairs(items) do k = k + 1 end
@@ -1756,6 +1757,7 @@ function H.PLAYER_LOGIN()
     RepairBlankRealm()
     me = name .. "-" .. realm
     priceKey = realm .. "-" .. (UnitFactionGroup("player") or "?")
+    Hist.Seed(Prices())
     local c = Me()
     c.name, c.realm, c.class = name, realm, select(2, UnitClass("player"))
     c.gold = GetMoney()
@@ -2550,6 +2552,7 @@ do
 
     function LedgerRefresh()
         if not (win and win:IsShown()) then return end
+        if win.price and win.price:IsShown() then return end
         win.who:SetText(who and ColoredName(DB.chars[who]) or "All characters")
         win.rangeButton:SetText(RANGES[range][1] .. "  v")
         local list = Filtered()
@@ -2897,14 +2900,367 @@ do
         tip:SetPoint("BOTTOMLEFT", 20, 30)
         win.tip = tip
         tip:SetText("")
+        -- price history: a page of its own over the table
+        local ph = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+        ph:SetSize(110, 22); ph:SetPoint("RIGHT", rb, "LEFT", -10, 0); ph:SetText("Price history")
+        win.price = Hist.BuildPanel(win)
+        ph:SetScript("OnClick", function() list:Hide(); win.price:Show() end)
         win:SetScript("OnShow", LedgerRefresh)
         win:Hide()          -- new frames start shown; the first click then opens it
+    end
+
+    -----------------------------------------------------------------------
+    -- Price history: the lowest buyout per unit from each Full Scan, kept
+    -- per item as one line of "day,price" pairs, written only when the price
+    -- changes, for the last 90 days.
+    -----------------------------------------------------------------------
+    function Hist.Day(t)
+        local d = date("*t", t)
+        return math.floor(time({ year = d.year, month = d.month, day = d.day, hour = 12 }) / 86400)
+    end
+    function Hist.Record(p, items, t)
+        local h = p.hist or {}
+        p.hist = h
+        local today = Hist.Day(t)
+        local cutoff = today - 90
+        for id, each in pairs(items) do
+            local line = h[id]
+            if not line then
+                h[id] = today .. "," .. each
+            else
+                local head, d, v = line:match("^(.-)(%d+),(%d+)$")
+                d, v = tonumber(d), tonumber(v)
+                if d == today then
+                    if each < v then h[id] = head .. today .. "," .. each end   -- the day's lowest
+                elseif d < today and each ~= v then
+                    h[id] = line .. " " .. today .. "," .. each
+                end
+                -- drop days older than 90, keeping the one in force at the cutoff
+                line = h[id]
+                if tonumber(line:match("^(%d+)")) < cutoff then
+                    local rest = line:match("^%d+,%d+ (.+)$")
+                    while rest and tonumber(rest:match("^(%d+)")) <= cutoff do
+                        line = rest
+                        rest = line:match("^%d+,%d+ (.+)$")
+                    end
+                    h[id] = line
+                end
+            end
+        end
+    end
+    -- the first time: start the history from the prices already scanned
+    function Hist.Seed(p)
+        if p.hist or not p.items or not p.time then return end
+        Hist.Record(p, p.items, p.time)
+    end
+    function Hist.Series(id)
+        local p = DB.prices[priceKey]
+        local line = p and p.hist and p.hist[id]
+        local out = {}
+        if line then
+            for d, v in line:gmatch("(%d+),(%d+)") do out[#out + 1] = { tonumber(d), tonumber(v) } end
+        end
+        return out
+    end
+
+    -- the page: an item slot, a search box and the graph
+    function Hist.BuildPanel(parent)
+        local P = CreateFrame("Frame", nil, parent)
+        P:SetPoint("TOPLEFT", 3, -24); P:SetPoint("BOTTOMRIGHT", -3, 3)
+        P:SetFrameLevel(parent:GetFrameLevel() + 10)
+        P:EnableMouse(true)
+        local bg = P:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints(); bg:SetColorTexture(0.04, 0.04, 0.06, 1)
+        P:Hide()
+        local days, id = 30, nil
+
+        local back = CreateFrame("Button", nil, P, "UIPanelButtonTemplate")
+        back:SetSize(120, 22); back:SetPoint("TOPLEFT", 11, -8); back:SetText("< Transactions")
+        back:SetScript("OnClick", function() P:Hide() end)
+        local Draw
+        P:SetScript("OnShow", function() parent.title:SetText("Ledger: Price history"); Draw() end)
+        P:SetScript("OnHide", function() if parent:IsShown() then LedgerRefresh() end end)
+
+        -- 7 / 30 / 90 days
+        local spans = {}
+        for i, n in ipairs({ 90, 30, 7 }) do
+            local b = CreateFrame("Button", nil, P, "UIPanelButtonTemplate")
+            b:SetSize(70, 22)
+            b:SetPoint("TOPRIGHT", -11 - (i - 1) * 74, -8)
+            b:SetText(n .. " days")
+            b:SetScript("OnClick", function() days = n; Draw() end)
+            spans[n] = b
+        end
+
+        -- the slot
+        local slot = CreateFrame("Button", nil, P)
+        slot:SetSize(40, 40); slot:SetPoint("TOPLEFT", 17, -42)
+        slot:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        local sbg = slot:CreateTexture(nil, "BACKGROUND")
+        sbg:SetPoint("CENTER"); sbg:SetSize(64 * 40 / 37, 64 * 40 / 37)
+        sbg:SetTexture("Interface\\Buttons\\UI-EmptySlot")
+        local icon = slot:CreateTexture(nil, "ARTWORK")
+        icon:SetAllPoints()
+        slot:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+        local name = P:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+        name:SetPoint("TOPLEFT", slot, "TOPRIGHT", 10, -2)
+        name:SetJustifyH("LEFT")
+        local sub = P:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        sub:SetPoint("TOPLEFT", name, "BOTTOMLEFT", 0, -4)
+        sub:SetJustifyH("LEFT")
+
+        local function SetItem(newID)
+            id = newID
+            if id then
+                local iname, _, quality = ItemInfo(id)
+                iname = iname or (C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or ("item " .. id)
+                local c = quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality]
+                name:SetText((c and c.hex or "|cffffffff") .. iname .. "|r")
+                icon:SetTexture((C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)) or GetItemIcon(id))
+                icon:Show()
+            else
+                name:SetText("|cff808080No item|r")
+                icon:Hide()
+            end
+            Draw()
+        end
+        Hist.SetItem = SetItem
+        local function FromCursor()
+            local kind, cid = GetCursorInfo()
+            if kind == "item" and cid then ClearCursor(); SetItem(cid); return true end
+        end
+        slot:SetScript("OnReceiveDrag", FromCursor)
+        slot:SetScript("OnClick", function(_, button)
+            if FromCursor() then return end
+            if button == "RightButton" then SetItem(nil) end
+        end)
+        slot:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            if id then GameTooltip:SetItemByID(id) else
+                GameTooltip:AddLine("Item slot")
+                GameTooltip:AddLine("Drag an item here, or Alt+click one in your bags, the auction house or a chat link.",
+                    0.8, 0.8, 0.8, true)
+            end
+            GameTooltip:AddLine("Right-click to clear.", 0.5, 0.5, 0.5)
+            GameTooltip:Show()
+        end)
+        slot:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+        -- search: any item a scan has priced
+        local ok, box = pcall(CreateFrame, "EditBox", nil, P, "SearchBoxTemplate")
+        if not ok then box = CreateFrame("EditBox", nil, P, "InputBoxTemplate") end
+        box:SetSize(230, 20); box:SetPoint("TOPRIGHT", -16, -50); box:SetAutoFocus(false)
+        local results = CreateFrame("Frame", nil, P, "TooltipBackdropTemplate")
+        results:SetPoint("TOPRIGHT", box, "BOTTOMRIGHT", 4, -2)
+        results:SetSize(260, 10 * 20 + 10)
+        results:SetFrameLevel(P:GetFrameLevel() + 20)
+        results:Hide()
+        local rows = {}
+        for i = 1, 10 do
+            local o = CreateFrame("Button", nil, results)
+            o:SetSize(250, 20); o:SetPoint("TOPLEFT", 5, -5 - (i - 1) * 20)
+            o:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+            o.text = o:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            o.text:SetPoint("LEFT", 4, 0); o.text:SetWidth(242); o.text:SetJustifyH("LEFT"); o.text:SetWordWrap(false)
+            o:SetScript("OnClick", function(self)
+                results:Hide(); box:SetText(""); box:ClearFocus(); SetItem(self.id)
+            end)
+            rows[i] = o
+        end
+        box:HookScript("OnTextChanged", function(self)
+            local q = (self:GetText() or ""):lower()
+            if #q < 2 then results:Hide(); return end
+            local found = {}
+            for n, nid in pairs(DB.itemNames) do
+                local at = n:lower():find(q, 1, true)
+                if at then found[#found + 1] = { n, nid, at == 1 } end
+            end
+            table.sort(found, function(a, b)
+                if a[3] ~= b[3] then return a[3] end
+                return a[1] < b[1]
+            end)
+            for i, o in ipairs(rows) do
+                local f = found[i]
+                if f then
+                    local tex = (C_Item.GetItemIconByID and C_Item.GetItemIconByID(f[2])) or nil
+                    o.text:SetText((tex and ("|T" .. tex .. ":16|t ") or "") .. f[1])
+                    o.id = f[2]; o:Show()
+                else
+                    o:Hide()
+                end
+            end
+            results:SetHeight(math.max(1, math.min(#found, 10)) * 20 + 10)
+            results:SetShown(#found > 0)
+        end)
+        box:SetScript("OnEnterPressed", function(self)
+            if rows[1]:IsShown() then rows[1]:Click() else self:ClearFocus() end
+        end)
+        box:HookScript("OnEscapePressed", function() results:Hide() end)
+
+        -- the graph
+        local plot = CreateFrame("Frame", nil, P)
+        plot:SetPoint("TOPLEFT", 100, -110); plot:SetPoint("BOTTOMRIGHT", -24, 62)
+        local frame = plot:CreateTexture(nil, "BACKGROUND")
+        frame:SetAllPoints(); frame:SetColorTexture(1, 1, 1, 0.03)
+        local empty = plot:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+        empty:SetPoint("CENTER")
+        local stats = P:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        stats:SetPoint("BOTTOMLEFT", 20, 32)
+        local hint = P:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+        hint:SetPoint("BOTTOMLEFT", 20, 12)
+        hint:SetText("Drag an item into the slot or Alt+click one in your bags, the auction house or a chat link. Prices are recorded at every Full Scan.")
+
+        local pool = { grid = {}, glab = {}, dlab = {}, lines = {}, fills = {} }
+        local function Get(kind, make)
+            pool.n[kind] = (pool.n[kind] or 0) + 1
+            local list = pool[kind]
+            local o = list[pool.n[kind]]
+            if not o then o = make(); list[pool.n[kind]] = o end
+            o:Show()
+            return o
+        end
+        local GOLD = { 1, 0.82, 0 }
+        local cursor = plot:CreateTexture(nil, "OVERLAY")
+        cursor:SetColorTexture(1, 1, 1, 0.35); cursor:SetWidth(1); cursor:Hide()
+        local dot = plot:CreateTexture(nil, "OVERLAY")
+        dot:SetSize(6, 6); dot:SetColorTexture(1, 1, 1, 1)
+        local view                                  -- what's drawn, for hovering
+
+        function Draw()
+            for n, b in pairs(spans) do
+                if n == days then b:LockHighlight() else b:UnlockHighlight() end
+            end
+            for _, list in pairs({ pool.grid, pool.glab, pool.dlab, pool.lines, pool.fills }) do
+                for _, o in ipairs(list) do o:Hide() end
+            end
+            pool.n = {}
+            dot:Hide(); cursor:Hide(); view = nil
+            stats:SetText("")
+            sub:SetText("")
+            if not id then
+                empty:SetText("Put an item in the slot or search for one.")
+                empty:Show()
+                return
+            end
+            local series = Hist.Series(id)
+            local p = DB.prices[priceKey]
+            local now = p and p.items and p.items[id]
+            sub:SetText(now and ("Last scan: " .. Coin(now) .. " each" .. (p.time and ("  |cff808080(" .. Ago(time() - p.time) .. ")|r") or ""))
+                or "|cff808080Not on the auction house at the last scan|r")
+            if #series == 0 then
+                empty:SetText("No price history yet. It's recorded every time you do a Full Scan.")
+                empty:Show()
+                return
+            end
+            empty:Hide()
+            local today = Hist.Day(time())
+            local start = today - days + 1
+            -- the steps in the window: each price from its day until the next change
+            local steps = {}
+            for i, e in ipairs(series) do
+                local from, to = e[1], (series[i + 1] and series[i + 1][1] or today + 1)
+                if to > start then steps[#steps + 1] = { math.max(from, start), to, e[2] } end
+            end
+            if #steps == 0 then
+                empty:SetText("No prices in the last " .. days .. " days.")
+                empty:Show()
+                return
+            end
+            local lo, hi, sum, n = math.huge, 0, 0, 0
+            for _, st in ipairs(steps) do
+                lo, hi = math.min(lo, st[3]), math.max(hi, st[3])
+                sum, n = sum + st[3] * (st[2] - st[1]), n + (st[2] - st[1])
+            end
+            local pad = math.max((hi - lo) * 0.15, hi * 0.1, 1)
+            local ymin, ymax = math.max(0, lo - pad), hi + pad
+            local W, Hh = plot:GetWidth(), plot:GetHeight()
+            local function X(d) return (d - start) / days * W end
+            local function Y(v) return (v - ymin) / (ymax - ymin) * Hh end
+            -- price gridlines
+            for i = 0, 4 do
+                local v = ymin + (ymax - ymin) * i / 4
+                local g = Get("grid", function() local t = plot:CreateTexture(nil, "BORDER"); t:SetHeight(1); return t end)
+                g:SetColorTexture(1, 1, 1, i == 0 and 0.25 or 0.08)
+                g:ClearAllPoints(); g:SetPoint("BOTTOMLEFT", 0, Y(v)); g:SetWidth(W)
+                local l = Get("glab", function()
+                    local f = plot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); f:SetJustifyH("RIGHT"); return f
+                end)
+                l:ClearAllPoints(); l:SetPoint("RIGHT", plot, "BOTTOMLEFT", -6, Y(v)); l:SetText(Coin(math.floor(v + 0.5)))
+            end
+            -- dates
+            for i = 0, 4 do
+                local d = start + math.floor((days - 1) * i / 4 + 0.5)
+                local l = Get("dlab", function() return plot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall") end)
+                l:ClearAllPoints(); l:SetPoint("TOP", plot, "BOTTOMLEFT", X(d + 0.5), -4)
+                l:SetText(date("%b %d", d * 86400 + 43200))
+            end
+            -- the steps: a shaded area and a gold line, with a riser at each change
+            local function Line(x1, y1, x2, y2)
+                local ln = Get("lines", function() local t = plot:CreateLine(nil, "ARTWORK"); t:SetThickness(2); return t end)
+                ln:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
+                ln:SetStartPoint("BOTTOMLEFT", plot, x1, y1); ln:SetEndPoint("BOTTOMLEFT", plot, x2, y2)
+            end
+            for i, st in ipairs(steps) do
+                local x1, x2, y = X(st[1]), X(st[2]), Y(st[3])
+                local f = Get("fills", function() return plot:CreateTexture(nil, "BORDER") end)
+                f:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.12)
+                f:ClearAllPoints(); f:SetPoint("BOTTOMLEFT", x1, 0); f:SetSize(math.max(1, x2 - x1), math.max(1, y))
+                Line(x1, y, x2, y)
+                local nxt = steps[i + 1]
+                if nxt then Line(x2, y, x2, Y(nxt[3])) end
+            end
+            local last = steps[#steps]
+            dot:ClearAllPoints(); dot:SetPoint("CENTER", plot, "BOTTOMLEFT", X(last[2]), Y(last[3])); dot:Show()
+            local first = steps[1][3]
+            local change = first > 0 and (last[3] - first) / first * 100 or 0
+            stats:SetText(string.format("Low %s     High %s     Average %s     Change %s%.0f%%|r",
+                Coin(lo), Coin(hi), Coin(math.floor(sum / n + 0.5)),
+                change > 0 and "|cff33ff33+" or change < 0 and "|cffff4444" or "|cffffffff", change))
+            view = { steps = steps, start = start, X = X, Y = Y, W = W }
+        end
+
+        -- hover: the price on that day
+        plot:EnableMouse(true)
+        plot:SetScript("OnUpdate", function(self)
+            if not (view and self:IsMouseOver()) then
+                if cursor:IsShown() then cursor:Hide(); GameTooltip:Hide() end
+                return
+            end
+            local mx = GetCursorPosition() / self:GetEffectiveScale() - self:GetLeft()
+            local d = view.start + math.floor(mx / view.W * days)
+            local hit
+            for _, st in ipairs(view.steps) do if d >= st[1] and d < st[2] then hit = st end end
+            if not hit then cursor:Hide(); GameTooltip:Hide(); return end
+            local x = view.X(d + 0.5)
+            cursor:ClearAllPoints(); cursor:SetPoint("TOPLEFT", x, 0); cursor:SetPoint("BOTTOMLEFT", x, 0); cursor:Show()
+            GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+            GameTooltip:AddLine(date("%A, %b %d", d * 86400 + 43200))
+            GameTooltip:AddLine(Coin(hit[3]) .. " each", 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        plot:SetScript("OnSizeChanged", function() if P:IsShown() then Draw() end end)
+
+        SetItem(nil)
+        return P
+    end
+    -- Alt+click an item anywhere while the price history is open: put it in the slot
+    if HandleModifiedItemClick then
+        hooksecurefunc("HandleModifiedItemClick", function(link)
+            if win and win.price and win.price:IsShown() and IsAltKeyDown() and Hist.SetItem then
+                local lid = LinkID(link)
+                if lid then Hist.SetItem(lid) end
+            end
+        end)
     end
 
     OpenLedger = function()
         if not win then Build() end
         -- opens on this character, today
-        if win:IsShown() then win:Hide() else who = me; range = 1; source = nil; offset = 0; win:Show() end
+        if win:IsShown() then win:Hide() else
+            who = me; range = 1; source = nil; offset = 0
+            if win.price then win.price:Hide() end
+            win:Show()
+        end
     end
 
     -----------------------------------------------------------------------
