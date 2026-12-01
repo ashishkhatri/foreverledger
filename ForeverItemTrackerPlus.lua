@@ -2962,6 +2962,15 @@ do
         if o.SetTexelSnappingBias then o:SetTexelSnappingBias(0) end
         return o
     end
+    -- a gold line with soft edges (a plain colour has hard, stair-stepped
+    -- edges on a slope); the texture fades out across the line's width
+    function Hist.Pen(ln, width)
+        Hist.Soft(ln)
+        ln:SetTexture("Interface\\AddOns\\ForeverItemTrackerPlus\\media\\line")
+        ln:SetVertexColor(1, 0.82, 0, 1)
+        ln:SetThickness(width)
+        return ln
+    end
     -- A smooth line through each day's price (monotone, so it never swings
     -- past a real price), as points every few pixels: { x, y }.
     function Hist.Curve(steps, start, days, X, Y, W)
@@ -3025,7 +3034,7 @@ do
             nl = nl + 1
             local ln = g.lines[nl]
             if not ln then
-                ln = Hist.Soft(g:CreateLine(nil, "ARTWORK")); ln:SetThickness(2); ln:SetColorTexture(1, 0.82, 0, 1)
+                ln = Hist.Pen(g:CreateLine(nil, "ARTWORK"), 3.5)
                 g.lines[nl] = ln
             end
             ln:SetStartPoint("BOTTOMLEFT", g, x1, y1); ln:SetEndPoint("BOTTOMLEFT", g, x2, y2); ln:Show()
@@ -3333,8 +3342,7 @@ do
             end
             -- a smooth gold line through each day's price, shaded underneath
             local function Line(x1, y1, x2, y2)
-                local ln = Get("lines", function() local t = Hist.Soft(plot:CreateLine(nil, "ARTWORK")); t:SetThickness(2.5); return t end)
-                ln:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
+                local ln = Get("lines", function() return Hist.Pen(plot:CreateLine(nil, "ARTWORK"), 4.5) end)
                 ln:SetStartPoint("BOTTOMLEFT", plot, x1, y1); ln:SetEndPoint("BOTTOMLEFT", plot, x2, y2)
             end
             local pts = Hist.Curve(steps, start, days, X, Y, W)
