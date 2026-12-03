@@ -932,7 +932,7 @@ AddCrateLine = function(tt, id)
         local fid = FillID(f)
         local each, crafted = p.items[fid], false
         if Me().crafts and Me().crafts[fid] then          -- you can make it: is that cheaper?
-            local ok, c = pcall(ItemCost, fid, p, {}, {}, 0, {})
+            local ok, c = pcall(ItemCost, fid, p, {}, {}, 0, {}, f[1])
             if ok and c and (not each or c < each) then each, crafted = c, true end
         end
         if each then
@@ -1059,7 +1059,7 @@ AddCraftCost = function(tt, reagents)
         local rid = IDForName(name)
         local each = p.byName and p.byName[name] or (rid and p.items[rid])
         if rid and Me().crafts and Me().crafts[rid] then
-            local ok, made = pcall(ItemCost, rid, p, {}, {}, 0, {})
+            local ok, made = pcall(ItemCost, rid, p, {}, {}, 0, {}, n)
             if ok and made and (not each or made < each) then each = made end
         end
         rows[#rows + 1] = { name, n, each }
@@ -1136,7 +1136,7 @@ AddWritLine = function(tt, id)
         each and Coin(math.floor(each * mult + 0.5))
             or "|cff808080not on the AH|r", 1, 1, 1, 1, 1, 1)
     if fid and Me().crafts and Me().crafts[fid] then
-        local ok, c = pcall(ItemCost, fid, p, {}, {}, 0, {})
+        local ok, c = pcall(ItemCost, fid, p, {}, {}, 0, {}, mult)
         tt:AddDoubleLine("   Make yourself",
             ok and c and Coin(math.floor(c * mult + 0.5)) or "|cff808080reagents not on the AH|r", 1, 1, 1, 1, 1, 1)
     end
@@ -1277,23 +1277,32 @@ end
 -- What one of an item costs you: if this character can make it, the cost of
 -- its own reagents (all the way down), otherwise its AH price.
 -- Returns cost (or nil), and adds names to missing / crafted.
-ItemCost = function(id, p, missing, crafted, depth, seen)
+-- need: how many you need. A transmute has a cooldown, so it only counts
+-- when you need just one.
+ItemCost = function(id, p, missing, crafted, depth, seen, need)
+    need = need or 1
     local recipe = Me().crafts and Me().crafts[id]
+    if recipe and need > 1 then
+        local rname = (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(recipe))
+            or (GetSpellInfo and GetSpellInfo(recipe))
+        if type(rname) == "string" and rname:find("^Transmute") then recipe = nil end
+    end
     if recipe and depth < 4 and not seen[id] and C_TradeSkillUI and C_TradeSkillUI.GetRecipeSchematic then
         local ok, sch = pcall(C_TradeSkillUI.GetRecipeSchematic, recipe, false)
         if ok and sch and sch.reagentSlotSchematics then
             seen[id] = true
             local basic = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic or 1
             local sum, subMissing = 0, {}
+            local made = ((sch.quantityMin or 1) + (sch.quantityMax or sch.quantityMin or 1)) / 2
             for _, slot in ipairs(sch.reagentSlotSchematics) do
                 if (slot.reagentType == basic or slot.required) and slot.reagents and slot.reagents[1] then
                     local rid = slot.reagents[1].itemID
-                    local c = ItemCost(rid, p, subMissing, crafted, depth + 1, seen)
+                    local subNeed = math.ceil(need / math.max(made, 1)) * (slot.quantityRequired or 1)
+                    local c = ItemCost(rid, p, subMissing, crafted, depth + 1, seen, subNeed)
                     if c then sum = sum + c * (slot.quantityRequired or 1) end
                 end
             end
             seen[id] = nil
-            local made = ((sch.quantityMin or 1) + (sch.quantityMax or sch.quantityMin or 1)) / 2
             local craft = sum / math.max(made, 1)
             -- make it only when that's cheaper than buying it (and every reagent has a price)
             local buy = p.items[id]
@@ -1331,7 +1340,7 @@ local function ShowCost(line, index, api)
         need = need or 1
         local id = LinkID(api.reagentLink(index, r))
         local missing, crafted = {}, {}
-        local each = id and ItemCost(id, p, missing, crafted, 0, {})
+        local each = id and ItemCost(id, p, missing, crafted, 0, {}, need)
         local label = need .. " x " .. (name or "?")
         if #crafted > 0 then label = label .. GRAY .. "  made yourself|r" end
         if each then
@@ -1489,7 +1498,7 @@ local function RecipeCost(recipeID)
     for r = 1, MODERN_API.numReagents(recipeID) do
         local _, _, need = MODERN_API.reagentInfo(recipeID, r)
         local id = LinkID(MODERN_API.reagentLink(recipeID, r))
-        local each = id and ItemCost(id, p, missing, crafted, 0, {})
+        local each = id and ItemCost(id, p, missing, crafted, 0, {}, need)
         if each then total = total + each * (need or 1); any = true else missing[#missing + 1] = "?" end
     end
     if not any then return nil end
@@ -1507,7 +1516,7 @@ local function RecipeProfit(recipeID)
     for r = 1, MODERN_API.numReagents(recipeID) do
         local _, _, need = MODERN_API.reagentInfo(recipeID, r)
         local id = LinkID(MODERN_API.reagentLink(recipeID, r))
-        local each = id and ItemCost(id, p, missing, crafted, 0, {})
+        local each = id and ItemCost(id, p, missing, crafted, 0, {}, need)
         if each then total = total + each * (need or 1) else missing[#missing + 1] = "?" end
     end
     local count = ((sch.quantityMin or 1) + (sch.quantityMax or sch.quantityMin or 1)) / 2
