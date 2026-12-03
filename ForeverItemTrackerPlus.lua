@@ -3036,7 +3036,7 @@ do
         local W, Hh = g.w, g.h
         if not (W and Hh) or W < 10 or Hh < 5 then return end
         for _, o in ipairs(g.lines) do o:Hide() end
-        for _, o in ipairs(g.fills) do o:Hide() end
+        for _, o in pairs(g.fills) do o:Hide() end     -- (pairs: the list starts at 2)
         local pad = math.max((g.hi - g.lo) * 0.15, g.hi * 0.05, 1)
         local ymin, ymax = math.max(0, g.lo - pad), g.hi + pad
         local function X(d) return (d - g.start) / g.days * W end
