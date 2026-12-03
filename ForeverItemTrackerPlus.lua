@@ -3071,9 +3071,11 @@ do
             local o = g.dl[k + 1]
             if not o then
                 o = g:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+                local font, _, flags = o:GetFont()
+                if font then o:SetFont(font, 8, flags) end
                 g.dl[k + 1] = o
             end
-            o:ClearAllPoints(); o:SetPoint("TOP", g, "BOTTOMLEFT", X(d + 0.5), -3)
+            o:ClearAllPoints(); o:SetPoint("TOP", g, "BOTTOMLEFT", X(d + 0.5), -1)
             o:SetText(WD[tonumber(date("%w", d * 86400 + 43200)) + 1]); o:Show()
         end
     end
@@ -3094,7 +3096,7 @@ do
         local lo, hi = math.huge, 0
         for _, st in ipairs(steps) do lo, hi = math.min(lo, st[3]), math.max(hi, st[3]) end
         local first = tt:NumLines() + 1
-        for _ = 1, 4 do tt:AddLine(" ") end   -- three for the graph, one for the days
+        for _ = 1, 3 do tt:AddLine(" ") end   -- the graph and its day letters sit over these
         local g = tt.fitpGraph
         if not g then
             g = CreateFrame("Frame", nil, tt)
@@ -3114,7 +3116,7 @@ do
                 else
                     w = math.floor(tw - 20 + 0.5)
                 end
-                local h = 34                        -- the three blank lines it sits over
+                local h = 30                        -- leaves room under it for the day letters
                 if w ~= self.w or h ~= self.h then
                     self.w, self.h = w, h
                     self:SetSize(w, h)
