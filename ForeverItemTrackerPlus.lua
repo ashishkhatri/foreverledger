@@ -982,8 +982,17 @@ AddCrateLine = function(tt, id)
         local cname = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or ItemInfo(id)
         local favor = cname and CRATES.FAVOR[cname:gsub("^Waylaid Crate: ", "")]
         if favor then
+            -- the crate itself plus the cheapest fill
+            local crate = p.items[id]
             tt:AddDoubleLine("Per Merchant's Favor |cff808080(" .. favor .. ")|r",
-                Coin(math.floor(best / favor + 0.5)), 1, .82, 0, 1, 1, 1)
+                Coin(math.floor(((crate or 0) + best) / favor + 0.5))
+                    .. (crate and "" or " |cff808080+ crate|r"), 1, .82, 0, 1, 1, 1)
+            if crate then
+                tt:AddDoubleLine("   crate " .. Coin(crate) .. " + fill " .. Coin(math.floor(best + 0.5)),
+                    " ", 0.6, 0.6, 0.6, 1, 1, 1)
+            else
+                tt:AddDoubleLine("   |cff808080crate not on the AH: fill only|r", " ", 1, 1, 1, 1, 1, 1)
+            end
         end
     else
         tt:AddDoubleLine(label, "|cff808080none of its fills are on the AH|r", 1, .82, 0, 1, 1, 1)
