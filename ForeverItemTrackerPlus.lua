@@ -3070,7 +3070,11 @@ do
         if #series < 2 then return end
         local days = 7
         local today = Hist.Day(time())
-        local start = today - days + 1
+        -- start at the first recorded day if that's later, so the line
+        -- always spans the whole graph
+        local start = math.max(today - days + 1, series[1][1])
+        if start >= today then return end               -- only today's price so far
+        days = today - start + 1
         local steps = Hist.Steps(series, start, today)
         if #steps == 0 then return end
         local lo, hi = math.huge, 0
