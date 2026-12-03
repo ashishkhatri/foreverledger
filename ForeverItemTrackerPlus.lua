@@ -576,10 +576,26 @@ local function TryScan(manual)
     end
     -- for a moment after the auction house opens (and while a search is in
     -- flight) it isn't taking requests, and a scan asked for then is dropped
+    -- (it's busy like that a lot, briefly: so wait for it, up to 10 seconds,
+    -- and then scan)
     if C_AuctionHouse and C_AuctionHouse.IsThrottledMessageSystemReady
         and not C_AuctionHouse.IsThrottledMessageSystemReady() then
-        Msg("the auction house is still loading; click Full Scan again in a moment.")
-        why("auction house not ready for requests")
+        if manual and not Hist.scanWait then
+            Hist.scanWait = GetTime()
+            why("auction house busy; waiting to scan")
+            C_Timer.NewTicker(0.2, function(t)
+                local ready = C_AuctionHouse.IsThrottledMessageSystemReady()
+                local gone = not (AuctionHouseFrame and AuctionHouseFrame:IsShown())
+                if ready or gone or GetTime() - Hist.scanWait > 10 then
+                    t:Cancel()
+                    Hist.scanWait = nil
+                    if gone then return end
+                    if ready then TryScan(true) else
+                        Msg("the auction house is busy; click Full Scan again in a moment.")
+                    end
+                end
+            end)
+        end
         return
     end
     local prevAsked = p.asked
@@ -1951,10 +1967,6 @@ local function CreateScanButton()
         local wait = p and p.asked and SERVER_COOLDOWN - (time() - p.asked)
         if scanning then
             self:SetText("Scanning...")
-            self:GetFontString():SetTextColor(0.6, 0.6, 0.6)
-        elseif C_AuctionHouse and C_AuctionHouse.IsThrottledMessageSystemReady
-            and not C_AuctionHouse.IsThrottledMessageSystemReady() then
-            self:SetText("Full Scan")                       -- not taking requests yet
             self:GetFontString():SetTextColor(0.6, 0.6, 0.6)
         elseif wait and wait > 0 then
             self:SetText(wait >= 60 and string.format("Scan in %dm", math.ceil(wait / 60))
