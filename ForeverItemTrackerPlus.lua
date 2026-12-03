@@ -3062,6 +3062,20 @@ do
         end
         local last = pts[#pts]
         if last then g.dot:ClearAllPoints(); g.dot:SetPoint("CENTER", g, "BOTTOMLEFT", last[1] - 2, last[2]) end
+        -- the day of the week under each day
+        g.dl = g.dl or {}
+        for _, o in pairs(g.dl) do o:Hide() end
+        local WD = { "Su", "M", "T", "W", "Th", "F", "S" }
+        for k = 0, g.days - 1 do
+            local d = g.start + k
+            local o = g.dl[k + 1]
+            if not o then
+                o = g:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+                g.dl[k + 1] = o
+            end
+            o:ClearAllPoints(); o:SetPoint("TOP", g, "BOTTOMLEFT", X(d + 0.5), -3)
+            o:SetText(WD[tonumber(date("%w", d * 86400 + 43200)) + 1]); o:Show()
+        end
     end
     function Hist.Mini(tt, id)
         local name = tt.GetName and tt:GetName()
@@ -3080,7 +3094,7 @@ do
         local lo, hi = math.huge, 0
         for _, st in ipairs(steps) do lo, hi = math.min(lo, st[3]), math.max(hi, st[3]) end
         local first = tt:NumLines() + 1
-        for _ = 1, 3 do tt:AddLine(" ") end
+        for _ = 1, 4 do tt:AddLine(" ") end   -- three for the graph, one for the days
         local g = tt.fitpGraph
         if not g then
             g = CreateFrame("Frame", nil, tt)
