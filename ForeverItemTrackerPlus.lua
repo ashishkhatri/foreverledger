@@ -938,6 +938,22 @@ local function FillID(f)
     return id
 end
 
+-- Merchant's Favor each crate rewards
+CRATES.FAVOR = {
+    ["Artisan Fabrics"] = 40, ["Artisan Ingots"] = 40, ["Artisan Parts"] = 40,
+    ["Expert Fabrics"] = 30, ["Expert Ingots"] = 30, ["Expert Parts"] = 30,
+    ["Journeyman Fabrics"] = 20, ["Journeyman Ingots"] = 20, ["Journeyman Parts"] = 20,
+    ["Apprentice Fabrics"] = 10, ["Apprentice Ingots"] = 10, ["Apprentice Parts"] = 10,
+    ["Earthly Artisan Herbs"] = 20, ["Flowering Artisan Herbs"] = 20, ["Artisan Ore"] = 20,
+    ["Artisan Textiles"] = 20, ["Artisan Curiosities"] = 20,
+    ["Earthly Expert Herbs"] = 15, ["Flowering Expert Herbs"] = 15, ["Expert Ore"] = 15,
+    ["Expert Textiles"] = 15, ["Expert Curiosities"] = 15,
+    ["Journeyman Herbs"] = 10, ["Journeyman Ore"] = 10, ["Journeyman Textiles"] = 10,
+    ["Journeyman Curiosities"] = 10,
+    ["Apprentice Herbs"] = 5, ["Apprentice Ore"] = 5, ["Apprentice Textiles"] = 5,
+    ["Apprentice Curiosities"] = 5,
+}
+
 AddCrateLine = function(tt, id)
     local fills = CRATES[id]
     if not fills then return end
@@ -962,6 +978,13 @@ AddCrateLine = function(tt, id)
         tt:AddDoubleLine(label, Coin(math.floor(best + 0.5)), 1, .82, 0, 1, 1, 1)
         tt:AddDoubleLine("   " .. bestFill[1] .. " x " .. bestFill[3]
             .. (bestCrafted and " |cff808080(made yourself)|r" or ""), " ", 1, 1, 1, 1, 1, 1)
+        -- what each Merchant's Favor the crate rewards costs you
+        local cname = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)) or ItemInfo(id)
+        local favor = cname and CRATES.FAVOR[cname:gsub("^Waylaid Crate: ", "")]
+        if favor then
+            tt:AddDoubleLine("Per Merchant's Favor |cff808080(" .. favor .. ")|r",
+                Coin(math.floor(best / favor + 0.5)), 1, .82, 0, 1, 1, 1)
+        end
     else
         tt:AddDoubleLine(label, "|cff808080none of its fills are on the AH|r", 1, .82, 0, 1, 1, 1)
     end
