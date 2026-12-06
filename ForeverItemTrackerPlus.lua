@@ -984,7 +984,7 @@ AddCrateLine = function(tt, id)
         if favor then
             -- the crate itself plus the cheapest fill
             local crate = p.items[id]
-            tt:AddDoubleLine("Per Merchant's Favor |cff808080(" .. favor .. ")|r",
+            tt:AddDoubleLine("Cost per Merchant's Favor |cff808080(" .. favor .. ")|r",
                 Coin(math.floor(((crate or 0) + best) / favor + 0.5))
                     .. (crate and "" or " |cff808080+ crate|r"), 1, .82, 0, 1, 1, 1)
             if crate then
