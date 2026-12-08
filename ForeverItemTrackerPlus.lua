@@ -719,8 +719,7 @@ local DE_RARE = {
 }
 local DE_EPIC = {
     { 45, { { M.SRADIANT, 1, 2, 4 } } }, { 50, { { M.LRADIANT, 1, 2, 4 } } },
-    { 55, { { M.SBRILLIANT, 1, 2, 4 } } }, { 60, { { M.NEXUS, 1, 1, 1 } } },
-    { 999, { { M.NEXUS, 1, 1, 2 } } },
+    { 55, { { M.SBRILLIANT, 1, 2, 4 } } }, { 999, { { M.NEXUS, 1, 1, 1 } } },   -- 56+: one Nexus Crystal
 }
 
 local function DisenchantOutcomes(id)
