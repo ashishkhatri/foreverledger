@@ -1644,14 +1644,6 @@ local function TagRow(row)
         row.fitpHover = hover
     end
     row.fitpProfit:SetText(info and info.recipeID and ProfitText(info.recipeID) or "")
-    -- a lock on recipes you haven't learned
-    if not row.fitpLock then
-        row.fitpLock = row:CreateTexture(nil, "OVERLAY")
-        row.fitpLock:SetSize(12, 14)
-        row.fitpLock:SetTexture("Interface\\PetBattles\\PetBattle-LockIcon")
-        row.fitpLock:SetPoint("RIGHT", row, "LEFT", 12, 0)
-    end
-    row.fitpLock:SetShown(info and info.learned == false or false)
     -- hovering a recipe you haven't learned: how to learn it
     if not row.fitpSource then
         row.fitpSource = true
@@ -1664,7 +1656,6 @@ local function TagRow(row)
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:SetText(ri.name or "Recipe")
             end
-            GameTooltip:AddLine("Not learned yet", 1, 0.3, 0.3)
             Hist.AddSource(GameTooltip, ri.recipeID)
             GameTooltip:Show()
         end)
@@ -1762,11 +1753,8 @@ local function HookModernProfessions()
                 r:SetPoint("TOPLEFT", 10, -30 - (i - 1) * ROW)
                 r:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
                 r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-                r.lock = r:CreateTexture(nil, "OVERLAY")
-                r.lock:SetSize(11, 13); r.lock:SetPoint("LEFT", 2, 0)
-                r.lock:SetTexture("Interface\\PetBattles\\PetBattle-LockIcon")
                 r.icon = r:CreateTexture(nil, "ARTWORK")
-                r.icon:SetSize(26, 26); r.icon:SetPoint("LEFT", r.lock, "RIGHT", 4, 0)
+                r.icon:SetSize(26, 26); r.icon:SetPoint("LEFT", 2, 0)
                 r.text = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
                 r.text:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 6, -1)
                 r.text:SetPoint("RIGHT", r, "RIGHT", -2, 0)
@@ -1780,7 +1768,6 @@ local function HookModernProfessions()
                     if not ri then return end
                     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                     GameTooltip:SetText(ri.name or "Recipe")
-                    GameTooltip:AddLine("Not learned yet", 1, 0.3, 0.3)
                     Hist.AddSource(GameTooltip, ri.recipeID)
                     GameTooltip:Show()
                 end)
@@ -1810,7 +1797,7 @@ local function HookModernProfessions()
         end
         table.sort(recipes, function(x, y) return (x.name or "") < (y.name or "") end)
         btn:SetText((panel:IsShown() and "Hide unlearned" or "Unlearned") .. " (" .. #recipes .. ")")
-        title:SetText("Not learned yet (" .. #recipes .. ")")
+        title:SetText("Unlearned recipes (" .. #recipes .. ")")
         none:SetText("You've learned every recipe.")
         if panel:IsShown() then Fill() end
     end
@@ -1819,16 +1806,14 @@ local function HookModernProfessions()
     panel:SetScript("OnSizeChanged", function() if panel:IsShown() then Fill() end end)
     btn:SetScript("OnClick", function()
         panel:SetShown(not panel:IsShown())
-        DB.unlearnedOpen = panel:IsShown() or nil
         offset = 0
         Load()
     end)
-    panel:HookScript("OnHide", function()
-        if ProfessionsFrame:IsShown() then DB.unlearnedOpen = nil end
-        Load()
-    end)
+    panel:HookScript("OnHide", Load)
+    -- closed again whenever the profession window closes
+    ProfessionsFrame:HookScript("OnHide", function() panel:Hide() end)
     ProfessionsFrame:HookScript("OnShow", function()
-        panel:SetShown(DB.unlearnedOpen and true or false)
+        panel:Hide()
         offset = 0
         Load()
     end)
@@ -3102,8 +3087,9 @@ do
         local found = {}
         for part in raw:gmatch("[^;]+") do found[part:sub(1, 1)] = part:sub(2) end
         local function Npc(list)
+            -- (drops come as "id:chance", highest chance first)
             local best
-            for id in list:gmatch("%d+") do
+            for id in list:gmatch("(%d+):?[%d.]*") do
                 id = tonumber(id)
                 if places[id] then best = id; break end
                 best = best or id
@@ -3119,6 +3105,7 @@ do
             return "Quest: " .. (qname ~= "" and qname or "a quest reward") .. (zone ~= "" and (", " .. zone) or "")
         end
         if found.d then return "Drop: " .. Npc(found.d) end
+        if found.z then return "Drop: anywhere in " .. found.z end
         if found.w then return "World drop" end
         if found.c then return "Found in a container" end
         return "Recipe item"
@@ -3147,9 +3134,10 @@ do
         -- one line per npc (up to max): "Name  Zone (x, y)", the places known
         -- first, then "and N more"
         local function Npcs(label, list, max)
-            local known, rest = {}, {}
-            for id in list:gmatch("%d+") do
+            local known, rest, chance = {}, {}, {}
+            for id, pct in list:gmatch("(%d+):?([%d.]*)") do
                 id = tonumber(id)
+                if pct ~= "" then chance[id] = pct end
                 table.insert(places[id] and known or rest, id)
             end
             for _, id in ipairs(rest) do known[#known + 1] = id end
@@ -3160,7 +3148,8 @@ do
                 end
                 local zone, xy = (places[id] or ""):match("^([^|]*)|?(.*)$")
                 local where = zone ~= "" and ("  |cff9d9d9d" .. zone .. (xy ~= "" and (" (" .. xy:gsub(",", ", ") .. ")") or "") .. "|r") or ""
-                Line(i == 1 and label or " ", (names[id] or ("npc " .. id)) .. where)
+                local pct = chance[id] and ("  |cff808080" .. chance[id] .. "%|r") or ""
+                Line(i == 1 and label or " ", (names[id] or ("npc " .. id)) .. pct .. where)
             end
         end
         for part in raw:gmatch("[^;]+") do
@@ -3189,7 +3178,9 @@ do
             elseif kind == "d" then
                 Npcs("Drop", rest, 3)
             elseif kind == "w" then
-                Line("Drop", "world drop (" .. rest .. " creatures)")
+                Line("Drop", rest ~= "" and ("world drop (" .. rest .. " creatures)") or "world drop")
+            elseif kind == "z" then
+                Line("Drop", "anywhere in " .. rest)
             elseif kind == "i" then
                 local iid = tonumber(rest)
                 local iname = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(iid)
