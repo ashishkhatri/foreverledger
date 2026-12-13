@@ -3094,9 +3094,11 @@ do
                 if places[id] then best = id; break end
                 best = best or id
             end
+            if not best then return "unknown" end
             local zone = (places[best] or ""):match("^([^|]*)")
             return (names[best] or ("npc " .. best)) .. (zone ~= "" and (", " .. zone) or "")
         end
+        if found.x then return "No known source in WoW Forever" end
         if found.a then return "Learned with the profession" end
         if found.t then return "Trainer" end
         if found.v then return "Vendor: " .. Npc(found.v) end
@@ -3154,7 +3156,9 @@ do
         end
         for part in raw:gmatch("[^;]+") do
             local kind, rest = part:sub(1, 1), part:sub(2)
-            if kind == "a" then
+            if kind == "x" then
+                tt:AddLine("No known source in WoW Forever", 0.6, 0.6, 0.6)
+            elseif kind == "a" then
                 tt:AddLine("Learned with the profession", 1, 1, 1)
             elseif kind == "t" then
                 Line("Trainer", "profession trainers")
