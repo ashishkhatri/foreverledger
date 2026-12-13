@@ -1643,6 +1643,28 @@ local function TagRow(row)
         row.fitpHover = hover
     end
     row.fitpProfit:SetText(info and info.recipeID and ProfitText(info.recipeID) or "")
+    -- hovering a recipe you haven't learned: how to learn it
+    if not row.fitpSource then
+        row.fitpSource = true
+        row:HookScript("OnEnter", function(self)
+            local d = self.GetElementData and self:GetElementData()
+            local n = d and d.GetData and d:GetData()
+            local ri = n and n.recipeInfo
+            if not (ri and ri.recipeID and ri.learned == false) then return end
+            local src = C_TradeSkillUI.GetRecipeSourceText and C_TradeSkillUI.GetRecipeSourceText(ri.recipeID)
+            if not GameTooltip:IsOwned(self) then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:SetText(ri.name or "Recipe")
+            end
+            GameTooltip:AddLine("Not learned yet", 1, 0.3, 0.3)
+            if type(src) == "string" and src ~= "" then
+                GameTooltip:AddLine((src:gsub("|n", "\n")), 1, 1, 1, true)
+            else
+                GameTooltip:AddLine("The game doesn't say where it's learned.", 0.6, 0.6, 0.6, true)
+            end
+            GameTooltip:Show()
+        end)
+    end
     local costW = row.fitpProfit:GetStringWidth() or 0
     row.fitpHover:SetWidth(math.max(1, costW))
     -- Make room for the cost. Each row is: name, then "[21]" (how many you
@@ -1700,6 +1722,37 @@ local function HookModernProfessions()
         if box.FullUpdate then hooksecurefunc(box, "FullUpdate", function() TagList(box) end) end
     end
     ProfessionsFrame:HookScript("OnShow", RefreshModern)
+
+    -- "Show unlearned": list the recipes you haven't learned as well
+    if list and C_TradeSkillUI.SetShowUnlearned then
+        local cb = CreateFrame("CheckButton", nil, list, "UICheckButtonTemplate")
+        cb:SetSize(22, 22)
+        cb:SetPoint("TOPLEFT", list, "BOTTOMLEFT", 2, 0)
+        local label = cb.Text or cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        label:ClearAllPoints(); label:SetPoint("LEFT", cb, "RIGHT", 1, 0)
+        label:SetFontObject("GameFontHighlightSmall")
+        label:SetText("Show unlearned")
+        local function Apply()
+            pcall(C_TradeSkillUI.SetShowLearned, true)
+            pcall(C_TradeSkillUI.SetShowUnlearned, DB.showUnlearned and true or false)
+        end
+        cb:SetScript("OnClick", function(self)
+            DB.showUnlearned = self:GetChecked() and true or nil
+            Apply()
+        end)
+        cb:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText("Show unlearned recipes")
+            GameTooltip:AddLine("Also list the recipes you haven't learned. Hover one to see how it's learned.",
+                1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        cb:SetScript("OnLeave", GameTooltip_Hide)
+        ProfessionsFrame:HookScript("OnShow", function()
+            cb:SetChecked(DB.showUnlearned and true or false)
+            Apply()
+        end)
+    end
 end
 
 H.TRADE_SKILL_UPDATE = function() RefreshTrade() end
