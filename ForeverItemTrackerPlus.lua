@@ -1730,11 +1730,109 @@ local function HookModernProfessions()
         if box.FullUpdate then hooksecurefunc(box, "FullUpdate", function() TagList(box) end) end
     end
     ProfessionsFrame:HookScript("OnShow", RefreshModern)
+
+    -- The game won't let an addon change the list's learned/unlearned
+    -- filter, so recipes you haven't learned get a list of their own, over
+    -- the recipe list, opened from a button under it.
+    if not (list and C_TradeSkillUI.GetAllRecipeIDs and C_TradeSkillUI.GetRecipeInfo) then return end
+    -- (in the empty space under the profit line, left of "Track Recipe")
+    local btn = CreateFrame("Button", nil, form, "UIPanelButtonTemplate")
+    btn:SetSize(140, 22)
+    btn:SetPoint("BOTTOMLEFT", form, "BOTTOMLEFT", 24, 14)
+    local panel = CreateFrame("Frame", nil, list)
+    panel:SetPoint("TOPLEFT", list.ScrollBox or list, "TOPLEFT")
+    panel:SetPoint("BOTTOMRIGHT", list.ScrollBox or list, "BOTTOMRIGHT")
+    panel:SetFrameLevel(list:GetFrameLevel() + 20)
+    panel:EnableMouse(true)
+    panel:Hide()
+    local bg = panel:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.04, 0.03, 0.97)
+    local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("TOPLEFT", 8, -6)
+    local none = panel:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+    none:SetPoint("CENTER")
+    local recipes, offset, rows = {}, 0, {}
+    local ROW = 20
+    local function Visible() return math.max(1, math.floor((panel:GetHeight() - 26) / ROW)) end
+    local function Fill()
+        local n = Visible()
+        offset = math.max(0, math.min(offset, #recipes - n))
+        for i = 1, math.max(n, #rows) do
+            local r = rows[i]
+            if not r and i <= n then
+                r = CreateFrame("Button", nil, panel)
+                r:SetHeight(ROW)
+                r:SetPoint("TOPLEFT", 6, -24 - (i - 1) * ROW)
+                r:SetPoint("RIGHT", panel, "RIGHT", -6, 0)
+                r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+                r.lock = r:CreateTexture(nil, "OVERLAY")
+                r.lock:SetSize(11, 13); r.lock:SetPoint("LEFT", 2, 0)
+                r.lock:SetTexture("Interface\\PetBattles\\PetBattle-LockIcon")
+                r.icon = r:CreateTexture(nil, "ARTWORK")
+                r.icon:SetSize(16, 16); r.icon:SetPoint("LEFT", r.lock, "RIGHT", 4, 0)
+                r.text = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+                r.text:SetPoint("LEFT", r.icon, "RIGHT", 5, 0)
+                r.text:SetPoint("RIGHT", r, "RIGHT", -2, 0)
+                r.text:SetJustifyH("LEFT"); r.text:SetWordWrap(false)
+                r:SetScript("OnEnter", function(self)
+                    local ri = self.info
+                    if not ri then return end
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    GameTooltip:SetText(ri.name or "Recipe")
+                    GameTooltip:AddLine("Not learned yet", 1, 0.3, 0.3)
+                    local src = C_TradeSkillUI.GetRecipeSourceText and C_TradeSkillUI.GetRecipeSourceText(ri.recipeID)
+                    if type(src) == "string" and src ~= "" then
+                        GameTooltip:AddLine((src:gsub("|n", "\n")), 1, 1, 1, true)
+                    else
+                        GameTooltip:AddLine("The game doesn't say where it's learned.", 0.6, 0.6, 0.6, true)
+                    end
+                    GameTooltip:Show()
+                end)
+                r:SetScript("OnLeave", GameTooltip_Hide)
+                rows[i] = r
+            end
+            if r then
+                local ri = i <= n and recipes[offset + i]
+                r.info = ri or nil
+                if ri then
+                    r.icon:SetTexture(ri.icon)
+                    r.text:SetText(ri.name or ("recipe " .. ri.recipeID))
+                    r:Show()
+                else
+                    r:Hide()
+                end
+            end
+        end
+        none:SetShown(#recipes == 0)
+    end
+    local function Load()
+        wipe(recipes)
+        for _, rid in ipairs(C_TradeSkillUI.GetAllRecipeIDs() or {}) do
+            local ri = C_TradeSkillUI.GetRecipeInfo(rid)
+            if ri and ri.learned == false then recipes[#recipes + 1] = ri end
+        end
+        table.sort(recipes, function(x, y) return (x.name or "") < (y.name or "") end)
+        btn:SetText(panel:IsShown() and "Back to recipes" or ("Unlearned (" .. #recipes .. ")"))
+        title:SetText("Not learned yet (" .. #recipes .. ")")
+        none:SetText("You've learned every recipe.")
+        if panel:IsShown() then Fill() end
+    end
+    panel:SetScript("OnMouseWheel", function(_, delta) offset = offset - delta * 3; Fill() end)
+    panel:SetScript("OnSizeChanged", function() if panel:IsShown() then Fill() end end)
+    btn:SetScript("OnClick", function()
+        panel:SetShown(not panel:IsShown())
+        offset = 0
+        Load()
+    end)
+    ProfessionsFrame:HookScript("OnShow", function() panel:Hide(); Load() end)
+    hooksecurefunc(form, "Init", function() if not panel:IsShown() then Load() end end)
+    Hist.LoadUnlearned = Load
 end
 
 H.TRADE_SKILL_UPDATE = function() RefreshTrade() end
 H.TRADE_SKILL_LIST_UPDATE = function()
     pcall(LearnCrafts)
+    if Hist.LoadUnlearned then pcall(Hist.LoadUnlearned) end
     wipe(profitCache)
     RefreshModern()
     local box = ProfessionsFrame and ProfessionsFrame.CraftingPage and ProfessionsFrame.CraftingPage.RecipeList
