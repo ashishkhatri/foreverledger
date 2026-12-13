@@ -1728,28 +1728,26 @@ local function HookModernProfessions()
     ProfessionsFrame:HookScript("OnShow", RefreshModern)
 
     -- The game won't let an addon change the list's learned/unlearned
-    -- filter, so recipes you haven't learned get a list of their own, over
-    -- the recipe list, opened from a button under it.
+    -- filter, so recipes you haven't learned get a window of their own,
+    -- beside the profession window, opened from a button in it.
     if not (list and C_TradeSkillUI.GetAllRecipeIDs and C_TradeSkillUI.GetRecipeInfo) then return end
     -- (in the empty space under the profit line, left of "Track Recipe")
     local btn = CreateFrame("Button", nil, form, "UIPanelButtonTemplate")
     btn:SetSize(140, 22)
     btn:SetPoint("BOTTOMLEFT", form, "BOTTOMLEFT", 24, 14)
-    local panel = CreateFrame("Frame", nil, list)
-    panel:SetPoint("TOPLEFT", list.ScrollBox or list, "TOPLEFT")
-    panel:SetPoint("BOTTOMRIGHT", list.ScrollBox or list, "BOTTOMRIGHT")
-    panel:SetFrameLevel(list:GetFrameLevel() + 20)
+    local panel = CreateFrame("Frame", "ForeverItemTrackerPlusUnlearned", ProfessionsFrame, "BasicFrameTemplateWithInset")
+    panel:SetSize(380, 560)
+    panel:SetPoint("TOPLEFT", ProfessionsFrame, "TOPRIGHT", 4, 0)
+    panel:SetPoint("BOTTOMLEFT", ProfessionsFrame, "BOTTOMRIGHT", 4, 0)
     panel:EnableMouse(true)
     panel:Hide()
-    local bg = panel:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.04, 0.03, 0.97)
-    local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    title:SetPoint("TOPLEFT", 8, -6)
+    local title = panel.TitleText or panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    if not panel.TitleText then title:SetPoint("TOP", 0, -5) end
     local none = panel:CreateFontString(nil, "OVERLAY", "GameFontDisable")
     none:SetPoint("CENTER")
     local recipes, offset, rows = {}, 0, {}
-    local ROW = 20
-    local function Visible() return math.max(1, math.floor((panel:GetHeight() - 26) / ROW)) end
+    local ROW = 34
+    local function Visible() return math.max(1, math.floor((panel:GetHeight() - 40) / ROW)) end
     local function Fill()
         local n = Visible()
         offset = math.max(0, math.min(offset, #recipes - n))
@@ -1758,18 +1756,22 @@ local function HookModernProfessions()
             if not r and i <= n then
                 r = CreateFrame("Button", nil, panel)
                 r:SetHeight(ROW)
-                r:SetPoint("TOPLEFT", 6, -24 - (i - 1) * ROW)
-                r:SetPoint("RIGHT", panel, "RIGHT", -6, 0)
+                r:SetPoint("TOPLEFT", 10, -30 - (i - 1) * ROW)
+                r:SetPoint("RIGHT", panel, "RIGHT", -10, 0)
                 r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
                 r.lock = r:CreateTexture(nil, "OVERLAY")
                 r.lock:SetSize(11, 13); r.lock:SetPoint("LEFT", 2, 0)
                 r.lock:SetTexture("Interface\\PetBattles\\PetBattle-LockIcon")
                 r.icon = r:CreateTexture(nil, "ARTWORK")
-                r.icon:SetSize(16, 16); r.icon:SetPoint("LEFT", r.lock, "RIGHT", 4, 0)
+                r.icon:SetSize(26, 26); r.icon:SetPoint("LEFT", r.lock, "RIGHT", 4, 0)
                 r.text = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-                r.text:SetPoint("LEFT", r.icon, "RIGHT", 5, 0)
+                r.text:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 6, -1)
                 r.text:SetPoint("RIGHT", r, "RIGHT", -2, 0)
                 r.text:SetJustifyH("LEFT"); r.text:SetWordWrap(false)
+                r.sub = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+                r.sub:SetPoint("BOTTOMLEFT", r.icon, "BOTTOMRIGHT", 6, 1)
+                r.sub:SetPoint("RIGHT", r, "RIGHT", -2, 0)
+                r.sub:SetJustifyH("LEFT"); r.sub:SetWordWrap(false)
                 r:SetScript("OnEnter", function(self)
                     local ri = self.info
                     if not ri then return end
@@ -1788,6 +1790,7 @@ local function HookModernProfessions()
                 if ri then
                     r.icon:SetTexture(ri.icon)
                     r.text:SetText(ri.name or ("recipe " .. ri.recipeID))
+                    r.sub:SetText(Hist.SourceSummary(ri.recipeID))
                     r:Show()
                 else
                     r:Hide()
@@ -1803,19 +1806,29 @@ local function HookModernProfessions()
             if ri and ri.learned == false then recipes[#recipes + 1] = ri end
         end
         table.sort(recipes, function(x, y) return (x.name or "") < (y.name or "") end)
-        btn:SetText(panel:IsShown() and "Back to recipes" or ("Unlearned (" .. #recipes .. ")"))
+        btn:SetText((panel:IsShown() and "Hide unlearned" or "Unlearned") .. " (" .. #recipes .. ")")
         title:SetText("Not learned yet (" .. #recipes .. ")")
         none:SetText("You've learned every recipe.")
         if panel:IsShown() then Fill() end
     end
+    panel:EnableMouseWheel(true)
     panel:SetScript("OnMouseWheel", function(_, delta) offset = offset - delta * 3; Fill() end)
     panel:SetScript("OnSizeChanged", function() if panel:IsShown() then Fill() end end)
     btn:SetScript("OnClick", function()
         panel:SetShown(not panel:IsShown())
+        DB.unlearnedOpen = panel:IsShown() or nil
         offset = 0
         Load()
     end)
-    ProfessionsFrame:HookScript("OnShow", function() panel:Hide(); Load() end)
+    panel:HookScript("OnHide", function()
+        if ProfessionsFrame:IsShown() then DB.unlearnedOpen = nil end
+        Load()
+    end)
+    ProfessionsFrame:HookScript("OnShow", function()
+        panel:SetShown(DB.unlearnedOpen and true or false)
+        offset = 0
+        Load()
+    end)
     hooksecurefunc(form, "Init", function() if not panel:IsShown() then Load() end end)
     Hist.LoadUnlearned = Load
 end
@@ -3076,6 +3089,37 @@ do
     -- every scan are kept too, so the graph gets a point at each scan, however
     -- many a day. 90 days are kept.
     function Hist.Min(t) return math.floor(t / 60) end
+
+    -- Where a recipe comes from, in a few words (the unlearned window's rows)
+    function Hist.SourceSummary(recipeID)
+        local ns = Hist.ns or {}
+        local raw = ns.recipeSources and ns.recipeSources[recipeID]
+        if not raw then return "Trainer (probably)" end
+        local names, places, quests = ns.sourceNames or {}, ns.npcPlaces or {}, ns.questInfo or {}
+        local found = {}
+        for part in raw:gmatch("[^;]+") do found[part:sub(1, 1)] = part:sub(2) end
+        local function Npc(list)
+            local best
+            for id in list:gmatch("%d+") do
+                id = tonumber(id)
+                if places[id] then best = id; break end
+                best = best or id
+            end
+            local zone = (places[best] or ""):match("^([^|]*)")
+            return (names[best] or ("npc " .. best)) .. (zone ~= "" and (", " .. zone) or "")
+        end
+        if found.a then return "Learned with the profession" end
+        if found.t then return "Trainer" end
+        if found.v then return "Vendor: " .. Npc(found.v) end
+        if found.q then
+            local qname, zone = (quests[tonumber(found.q:match("%d+"))] or ""):match("^([^|]*)|?(.*)$")
+            return "Quest: " .. (qname ~= "" and qname or "a quest reward") .. (zone ~= "" and (", " .. zone) or "")
+        end
+        if found.d then return "Drop: " .. Npc(found.d) end
+        if found.w then return "World drop" end
+        if found.c then return "Found in a container" end
+        return "Recipe item"
+    end
 
     -- Where a recipe comes from, as tooltip lines (data: RecipeSources.lua,
     -- from LibProfessionDB)
