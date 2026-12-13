@@ -1731,10 +1731,13 @@ local function HookModernProfessions()
     -- filter, so recipes you haven't learned get a window of their own,
     -- beside the profession window, opened from a button in it.
     if not (list and C_TradeSkillUI.GetAllRecipeIDs and C_TradeSkillUI.GetRecipeInfo) then return end
-    -- (in the empty space under the profit line, left of "Track Recipe")
-    local btn = CreateFrame("Button", nil, form, "UIPanelButtonTemplate")
-    btn:SetSize(140, 22)
-    btn:SetPoint("BOTTOMLEFT", form, "BOTTOMLEFT", 24, 14)
+    -- (in the window's title bar, left of its close button)
+    local btn = CreateFrame("Button", nil, ProfessionsFrame, "UIPanelButtonTemplate")
+    btn:SetSize(150, 20)
+    local close = ProfessionsFrame.CloseButton
+    if close then btn:SetPoint("RIGHT", close, "LEFT", -6, 0)
+    else btn:SetPoint("TOPRIGHT", ProfessionsFrame, "TOPRIGHT", -34, -2) end
+    btn:SetFrameLevel((close or ProfessionsFrame):GetFrameLevel() + 2)
     local panel = CreateFrame("Frame", "ForeverItemTrackerPlusUnlearned", ProfessionsFrame, "BasicFrameTemplateWithInset")
     panel:SetSize(380, 560)
     panel:SetPoint("TOPLEFT", ProfessionsFrame, "TOPRIGHT", 46, 0)   -- (past the profession tabs on its right edge)
