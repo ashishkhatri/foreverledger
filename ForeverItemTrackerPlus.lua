@@ -3005,59 +3005,95 @@ do
     -- per item as one line of "day,price" pairs, written only when the price
     -- changes, for the last 90 days.
     -----------------------------------------------------------------------
-    function Hist.Day(t)
-        local d = date("*t", t)
-        return math.floor(time({ year = d.year, month = d.month, day = d.day, hour = 12 }) / 86400)
-    end
+    -- Times here are minutes (game time / 60). Each item keeps one line of
+    -- "minute,price" pairs, written when its price changes; the times of
+    -- every scan are kept too, so the graph gets a point at each scan, however
+    -- many a day. 90 days are kept.
+    function Hist.Min(t) return math.floor(t / 60) end
     function Hist.Record(p, items, t)
         local h = p.hist or {}
         p.hist = h
-        local today = Hist.Day(t)
-        local cutoff = today - 90
+        local now = Hist.Min(t)
+        local cutoff = now - 90 * 1440
+        local st = (p.scanTimes and p.scanTimes ~= "" and (p.scanTimes .. " ") or "") .. now
+        while true do
+            local first, rest = st:match("^(%d+) (.+)$")
+            if first and tonumber(first) < cutoff then st = rest else break end
+        end
+        p.scanTimes = st
         for id, each in pairs(items) do
             local line = h[id]
             if not line then
-                h[id] = today .. "," .. each
+                h[id] = now .. "," .. each
             else
-                local head, d, v = line:match("^(.-)(%d+),(%d+)$")
-                d, v = tonumber(d), tonumber(v)
-                if d == today then
-                    if each < v then h[id] = head .. today .. "," .. each end   -- the day's lowest
-                elseif d < today and each ~= v then
-                    h[id] = line .. " " .. today .. "," .. each
-                end
-                -- drop days older than 90, keeping the one in force at the cutoff
-                line = h[id]
+                if tonumber(line:match(",(%d+)$")) ~= each then line = line .. " " .. now .. "," .. each end
+                -- drop what's older than 90 days, keeping the price in force at the cutoff
                 if tonumber(line:match("^(%d+)")) < cutoff then
                     local rest = line:match("^%d+,%d+ (.+)$")
                     while rest and tonumber(rest:match("^(%d+)")) <= cutoff do
                         line = rest
                         rest = line:match("^%d+,%d+ (.+)$")
                     end
-                    h[id] = line
                 end
+                h[id] = line
             end
         end
     end
-    -- the first time: start the history from the prices already scanned
+    -- once: history saved by day (before each scan was kept) becomes minutes,
+    -- and the prices already scanned start the history
     function Hist.Seed(p)
+        if not p.histV2 then
+            -- (a saved day becomes noon, your time, that day)
+            local noon = 720 - math.floor((time(date("*t")) - time(date("!*t"))) / 60 + 0.5)
+            local days = {}
+            for id, line in pairs(p.hist or {}) do
+                p.hist[id] = line:gsub("(%d+),", function(d)
+                    d = tonumber(d)
+                    if d < 1000000 then days[d] = true; return (d * 1440 + noon) .. "," end
+                end)
+            end
+            local list = {}
+            for d in pairs(days) do list[#list + 1] = d * 1440 + noon end
+            table.sort(list)
+            if #list > 0 then p.scanTimes = table.concat(list, " ") end
+            p.histV2 = true
+        end
         if p.histSeeded or not p.items or not p.time then return end
         p.hist = p.hist or {}
-        local day = Hist.Day(p.time)
+        local m = Hist.Min(p.time)
         for id, v in pairs(p.items) do
-            if not p.hist[id] then p.hist[id] = day .. "," .. v end
+            if not p.hist[id] then p.hist[id] = m .. "," .. v end
         end
         p.histSeeded = true
     end
-    -- the steps of a price line between two days: { from, to, price }, each
-    -- price from its day until the next change
-    function Hist.Steps(series, start, today)
-        local steps = {}
-        for i, e in ipairs(series) do
-            local from, to = e[1], (series[i + 1] and series[i + 1][1] or today + 1)
-            if to > start then steps[#steps + 1] = { math.max(from, start), to, e[2] } end
+    function Hist.Series(id)
+        local p = DB.prices[priceKey]
+        local line = p and p.hist and p.hist[id]
+        local out = {}
+        if line then
+            for m, v in line:gmatch("(%d+),(%d+)") do out[#out + 1] = { tonumber(m), tonumber(v) } end
         end
-        return steps
+        return out
+    end
+    -- the item's price at each scan between two times: { minute, price }
+    function Hist.Points(id, from, to)
+        local p = DB.prices[priceKey]
+        local series = Hist.Series(id)
+        local pts = {}
+        if #series == 0 or not p then return pts end
+        if Hist.scansKey ~= p.scanTimes then
+            local list = {}
+            for m in (p.scanTimes or ""):gmatch("%d+") do list[#list + 1] = tonumber(m) end
+            Hist.scans, Hist.scansKey = list, p.scanTimes
+        end
+        local scans = Hist.scans
+        if #scans == 0 then scans = {} for i, e in ipairs(series) do scans[i] = e[1] end end
+        local si = 0
+        for _, s in ipairs(scans) do
+            while series[si + 1] and series[si + 1][1] <= s do si = si + 1 end
+            if si > 0 and s >= from and s <= to then pts[#pts + 1] = { s, series[si][2] } end
+        end
+        return pts
     end
 
     -- lines and shading drawn at exact positions, not rounded to whole
@@ -3088,26 +3124,22 @@ do
         ln:SetStartPoint("BOTTOMLEFT", parent, x1, y1)
         ln:SetEndPoint("BOTTOMLEFT", parent, x2, y2)
     end
-    -- A smooth line through each day's price (monotone, so it never swings
-    -- past a real price), as points every few pixels: { x, y }.
-    function Hist.Curve(steps, start, days, X, Y, W)
-        local today = start + days - 1
+    -- A smooth line through the scan points (monotone, so it never swings past
+    -- a real price), carried flat to the right edge, as points every couple
+    -- of pixels: { x, y }.
+    function Hist.Curve(pts, X, Y, W)
         local kx, ky = {}, {}
-        local si = 1
-        for d = start, today do
-            while steps[si] and d >= steps[si][2] do si = si + 1 end
-            local st = steps[si]
-            if st and d >= st[1] then
-                if #kx == 0 then kx[1], ky[1] = X(d), Y(st[3]) end     -- from the left edge of the first day
-                kx[#kx + 1], ky[#ky + 1] = X(d + 0.5), Y(st[3])
-            end
+        for _, pt in ipairs(pts) do
+            local x = X(pt[1])
+            if #kx == 0 or x > kx[#kx] + 0.01 then kx[#kx + 1], ky[#ky + 1] = x, Y(pt[2])
+            else ky[#ky] = Y(pt[2]) end                     -- (scans at the same spot: the later)
         end
         if #kx == 0 then return {} end
-        kx[#kx + 1], ky[#ky + 1] = W, ky[#ky]                          -- to the right edge
+        if kx[#kx] < W - 0.01 then kx[#kx + 1], ky[#ky + 1] = W, ky[#ky] end
         local n, dx, m, t = #kx, {}, {}, {}
         for i = 1, n - 1 do
             dx[i] = kx[i + 1] - kx[i]
-            m[i] = dx[i] > 0 and (ky[i + 1] - ky[i]) / dx[i] or 0
+            m[i] = (ky[i + 1] - ky[i]) / dx[i]
         end
         t[1], t[n] = 0, 0
         for i = 2, n - 1 do
@@ -3119,21 +3151,19 @@ do
         local out = { { kx[1], ky[1] } }
         for i = 1, n - 1 do
             local h = dx[i]
-            if h > 0 then
-                local segs = math.max(1, math.ceil(h / 2))
-                for k = 1, segs do
-                    local u = k / segs
-                    local u2, u3 = u * u, u * u * u
-                    out[#out + 1] = { kx[i] + u * h, (2 * u3 - 3 * u2 + 1) * ky[i] + (u3 - 2 * u2 + u) * h * t[i]
-                        + (3 * u2 - 2 * u3) * ky[i + 1] + (u3 - u2) * h * t[i + 1] }
-                end
+            local segs = math.max(1, math.ceil(h / 2))
+            for k = 1, segs do
+                local u = k / segs
+                local u2, u3 = u * u, u * u * u
+                out[#out + 1] = { kx[i] + u * h, (2 * u3 - 3 * u2 + 1) * ky[i] + (u3 - 2 * u2 + u) * h * t[i]
+                    + (3 * u2 - 2 * u3) * ky[i + 1] + (u3 - u2) * h * t[i + 1] }
             end
         end
         return out
     end
 
     -- A small graph of the last 7 days under the AH price on item tooltips,
-    -- once an item has more than one recorded price. It sits over blank
+    -- once an item has prices from more than one scan. It sits over blank
     -- tooltip lines added for it.
     local function MiniDraw(g)
         -- our own numbers: the game can hand back a tooltip's size as a
@@ -3144,7 +3174,7 @@ do
         for _, o in pairs(g.fills) do o:Hide() end     -- (pairs: the list starts at 2)
         local pad = math.max((g.hi - g.lo) * 0.15, g.hi * 0.05, 1)
         local ymin, ymax = math.max(0, g.lo - pad), g.hi + pad
-        local function X(d) return (d - g.start) / g.days * W end
+        local function X(m) return (m - g.start) / g.span * W end
         local function Y(v) return (v - ymin) / (ymax - ymin) * Hh end
         local nl = 0
         local function Line(x1, y1, x2, y2)
@@ -3156,7 +3186,7 @@ do
             end
             Hist.Place(ln, g, x1, y1, x2, y2); ln:Show()
         end
-        local pts = Hist.Curve(g.steps, g.start, g.days, X, Y, W)
+        local pts = Hist.Curve(g.pts, X, Y, W)
         for i = 2, #pts do
             local a, b = pts[i - 1], pts[i]
             local f = g.fills[i]
@@ -3167,39 +3197,44 @@ do
         end
         local last = pts[#pts]
         if last then g.dot:ClearAllPoints(); g.dot:SetPoint("CENTER", g, "BOTTOMLEFT", last[1] - 2, last[2]) end
-        -- the day of the week under each day
+        -- the day of the week under each day (skipping a sliver of a day at the start)
         g.dl = g.dl or {}
         for _, o in pairs(g.dl) do o:Hide() end
         local WD = { "Su", "M", "T", "W", "Th", "F", "S" }
-        for k = 0, g.days - 1 do
-            local d = g.start + k
-            local o = g.dl[k + 1]
-            if not o then
-                o = g:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-                local font, _, flags = o:GetFont()
-                if font then o:SetFont(font, 8, flags) end
-                g.dl[k + 1] = o
+        local d = date("*t", g.start * 60)
+        local dayStart = time({ year = d.year, month = d.month, day = d.day, hour = 0 }) / 60
+        local k, nowM = 0, g.start + g.span
+        while dayStart < nowM and k < 10 do
+            local nd = date("*t", (dayStart + 1440 + 120) * 60)
+            local nextStart = time({ year = nd.year, month = nd.month, day = nd.day, hour = 0 }) / 60
+            local a, b = math.max(dayStart, g.start), math.min(nextStart, nowM)
+            if (b - a) / g.span * W >= 12 then
+                k = k + 1
+                local o = g.dl[k]
+                if not o then
+                    o = g:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+                    local font, _, flags = o:GetFont()
+                    if font then o:SetFont(font, 8, flags) end
+                    g.dl[k] = o
+                end
+                o:ClearAllPoints(); o:SetPoint("TOP", g, "BOTTOMLEFT", X((a + b) / 2), -1)
+                o:SetText(WD[tonumber(date("%w", (a + 1) * 60)) + 1]); o:Show()
             end
-            o:ClearAllPoints(); o:SetPoint("TOP", g, "BOTTOMLEFT", X(d + 0.5), -1)
-            o:SetText(WD[tonumber(date("%w", d * 86400 + 43200)) + 1]); o:Show()
+            dayStart = nextStart
         end
     end
     function Hist.Mini(tt, id)
         local name = tt.GetName and tt:GetName()
         if not name or not tt.NumLines then return end
-        local series = Hist.Series(id)
-        if #series < 2 then return end
-        local days = 7
-        local today = Hist.Day(time())
-        -- start at the first recorded day if that's later, so the line
-        -- always spans the whole graph
-        local start = math.max(today - days + 1, series[1][1])
-        if start >= today then return end               -- only today's price so far
-        days = today - start + 1
-        local steps = Hist.Steps(series, start, today)
-        if #steps == 0 then return end
+        local now = Hist.Min(time())
+        local pts = Hist.Points(id, now - 7 * 1440, now)
+        if #pts < 2 then return end
+        -- from the first scan in the 7 days, so the line spans the whole graph
+        local start = pts[1][1]
+        local span = now - start
+        if span <= 0 then return end
         local lo, hi = math.huge, 0
-        for _, st in ipairs(steps) do lo, hi = math.min(lo, st[3]), math.max(hi, st[3]) end
+        for _, pt in ipairs(pts) do lo, hi = math.min(lo, pt[2]), math.max(hi, pt[2]) end
         local first = tt:NumLines() + 1
         for _ = 1, 3 do tt:AddLine(" ") end   -- the graph and its day letters sit over these
         local g = tt.fitpGraph
@@ -3235,19 +3270,10 @@ do
         g:ClearAllPoints()
         g:SetPoint("TOPLEFT", top, "TOPLEFT", 0, -2)
         -- the tooltip rebuilds itself every so often: only redraw if something changed
-        local same = g.id == id and g.lo == lo and g.hi == hi and g.nsteps == #steps and g:IsShown()
-        g.steps, g.start, g.days, g.lo, g.hi, g.id, g.nsteps = steps, start, days, lo, hi, id, #steps
+        local same = g.id == id and g.lo == lo and g.hi == hi and g.npts == #pts and g.start == start and g:IsShown()
+        g.pts, g.start, g.span, g.lo, g.hi, g.id, g.npts = pts, start, span, lo, hi, id, #pts
         if not same then g.w = nil end
         g:Show()
-    end
-    function Hist.Series(id)
-        local p = DB.prices[priceKey]
-        local line = p and p.hist and p.hist[id]
-        local out = {}
-        if line then
-            for d, v in line:gmatch("(%d+),(%d+)") do out[#out + 1] = { tonumber(d), tonumber(v) } end
-        end
-        return out
     end
 
     -- the page: an item slot, a search box and the graph
@@ -3439,25 +3465,23 @@ do
                 empty:Show()
                 return
             end
-            empty:Hide()
-            local today = Hist.Day(time())
-            local start = today - days + 1
-            -- the steps in the window: each price from its day until the next change
-            local steps = Hist.Steps(series, start, today)
-            if #steps == 0 then
+            local nowM = Hist.Min(time())
+            local from = nowM - days * 1440
+            local pts = Hist.Points(id, from, nowM)
+            if #pts == 0 then
                 empty:SetText("No prices in the last " .. days .. " days.")
                 empty:Show()
                 return
             end
-            local lo, hi, sum, n = math.huge, 0, 0, 0
-            for _, st in ipairs(steps) do
-                lo, hi = math.min(lo, st[3]), math.max(hi, st[3])
-                sum, n = sum + st[3] * (st[2] - st[1]), n + (st[2] - st[1])
+            empty:Hide()
+            local lo, hi, sum = math.huge, 0, 0
+            for _, pt in ipairs(pts) do
+                lo, hi, sum = math.min(lo, pt[2]), math.max(hi, pt[2]), sum + pt[2]
             end
             local pad = math.max((hi - lo) * 0.15, hi * 0.1, 1)
             local ymin, ymax = math.max(0, lo - pad), hi + pad
             local W, Hh = plot:GetWidth(), plot:GetHeight()
-            local function X(d) return (d - start) / days * W end
+            local function X(m) return (m - from) / (nowM - from) * W end
             local function Y(v) return (v - ymin) / (ymax - ymin) * Hh end
             -- price gridlines
             for i = 0, 4 do
@@ -3472,37 +3496,36 @@ do
             end
             -- dates
             for i = 0, 4 do
-                local d = start + math.floor((days - 1) * i / 4 + 0.5)
+                local m = from + (nowM - from) * i / 4
                 local l = Get("dlab", function() return plot:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall") end)
-                l:ClearAllPoints(); l:SetPoint("TOP", plot, "BOTTOMLEFT", X(d + 0.5), -4)
-                l:SetText(date("%b %d", d * 86400 + 43200))
+                l:ClearAllPoints(); l:SetPoint("TOP", plot, "BOTTOMLEFT", X(m), -4)
+                l:SetText(date("%b %d", m * 60))
             end
-            -- a smooth gold line through each day's price, shaded underneath
+            -- a smooth gold line through the price at each scan, shaded underneath
             local function Line(x1, y1, x2, y2)
                 local ln = Get("lines", function() return Hist.Pen(plot:CreateLine(nil, "ARTWORK"), 4.5) end)
                 Hist.Place(ln, plot, x1, y1, x2, y2)
             end
-            local pts = Hist.Curve(steps, start, days, X, Y, W)
-            for i = 2, #pts do
-                local a, b = pts[i - 1], pts[i]
+            local curve = Hist.Curve(pts, X, Y, W)
+            for i = 2, #curve do
+                local a, b = curve[i - 1], curve[i]
                 local f = Get("fills", function() return Hist.Soft(plot:CreateTexture(nil, "BORDER")) end)
                 f:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.12)
                 f:ClearAllPoints(); f:SetPoint("BOTTOMLEFT", a[1], 0)
                 f:SetSize(math.max(0.5, b[1] - a[1]), math.max(1, (a[2] + b[2]) / 2))
                 Line(a[1], a[2], b[1], b[2])
             end
-            local last = steps[#steps]
-            local lp = pts[#pts]
+            local lp = curve[#curve]
             dot:ClearAllPoints(); dot:SetPoint("CENTER", plot, "BOTTOMLEFT", lp[1] - 3, lp[2]); dot:Show()
-            local first = steps[1][3]
-            local change = first > 0 and (last[3] - first) / first * 100 or 0
-            stats:SetText(string.format("Low %s     High %s     Average %s     Change %s%.0f%%|r",
-                Coin(lo), Coin(hi), Coin(math.floor(sum / n + 0.5)),
-                change > 0 and "|cff33ff33+" or change < 0 and "|cffff4444" or "|cffffffff", change))
-            view = { steps = steps, start = start, X = X, Y = Y, W = W }
+            local first, last = pts[1][2], pts[#pts][2]
+            local change = first > 0 and (last - first) / first * 100 or 0
+            stats:SetText(string.format("Low %s     High %s     Average %s     Change %s%.0f%%|r     |cff808080%d scans|r",
+                Coin(lo), Coin(hi), Coin(math.floor(sum / #pts + 0.5)),
+                change > 0 and "|cff33ff33+" or change < 0 and "|cffff4444" or "|cffffffff", change, #pts))
+            view = { pts = pts, X = X, Y = Y, W = W }
         end
 
-        -- hover: the price on that day
+        -- hover: the scan nearest the pointer
         plot:EnableMouse(true)
         plot:SetScript("OnUpdate", function(self)
             if not (view and self:IsMouseOver()) then
@@ -3510,15 +3533,17 @@ do
                 return
             end
             local mx = GetCursorPosition() / self:GetEffectiveScale() - self:GetLeft()
-            local d = view.start + math.floor(mx / view.W * days)
-            local hit
-            for _, st in ipairs(view.steps) do if d >= st[1] and d < st[2] then hit = st end end
+            local hit, best
+            for _, pt in ipairs(view.pts) do
+                local dist = math.abs(view.X(pt[1]) - mx)
+                if not best or dist < best then hit, best = pt, dist end
+            end
             if not hit then cursor:Hide(); GameTooltip:Hide(); return end
-            local x = view.X(d + 0.5)
+            local x = view.X(hit[1])
             cursor:ClearAllPoints(); cursor:SetPoint("TOPLEFT", x, 0); cursor:SetPoint("BOTTOMLEFT", x, 0); cursor:Show()
             GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-            GameTooltip:AddLine(date("%A, %b %d", d * 86400 + 43200))
-            GameTooltip:AddLine(Coin(hit[3]) .. " each", 1, 1, 1)
+            GameTooltip:AddLine(date("%a, %b %d  %I:%M %p", hit[1] * 60))
+            GameTooltip:AddLine(Coin(hit[2]) .. " each", 1, 1, 1)
             GameTooltip:Show()
         end)
         plot:SetScript("OnSizeChanged", function() if P:IsShown() then Draw() end end)
