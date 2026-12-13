@@ -9,4 +9,5 @@
 ## X-Curse-Project-ID: 1792172
 ## SavedVariables: ForeverItemTrackerPlusDB
 
+RecipeSources.lua
 ForeverItemTrackerPlus.lua

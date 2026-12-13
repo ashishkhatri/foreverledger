@@ -5,6 +5,7 @@ local ADDON = ...
 local PREFIX = "|cff33ff99Forever Item Tracker PLUS|r: "
 local STALE = 12 * 3600        -- scan age shown in red after this many seconds
 local Hist = {}                -- price history (functions defined with the ledger)
+Hist.ns = select(2, ...)       -- (RecipeSources.lua fills in where recipes come from)
 local SERVER_COOLDOWN = 15 * 60 -- the server ignores full scans closer together than this
 
 local DB, me, realm, priceKey
@@ -1659,17 +1660,12 @@ local function TagRow(row)
             local n = d and d.GetData and d:GetData()
             local ri = n and n.recipeInfo
             if not (ri and ri.recipeID and ri.learned == false) then return end
-            local src = C_TradeSkillUI.GetRecipeSourceText and C_TradeSkillUI.GetRecipeSourceText(ri.recipeID)
             if not GameTooltip:IsOwned(self) then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:SetText(ri.name or "Recipe")
             end
             GameTooltip:AddLine("Not learned yet", 1, 0.3, 0.3)
-            if type(src) == "string" and src ~= "" then
-                GameTooltip:AddLine((src:gsub("|n", "\n")), 1, 1, 1, true)
-            else
-                GameTooltip:AddLine("The game doesn't say where it's learned.", 0.6, 0.6, 0.6, true)
-            end
+            Hist.AddSource(GameTooltip, ri.recipeID)
             GameTooltip:Show()
         end)
     end
@@ -1780,12 +1776,7 @@ local function HookModernProfessions()
                     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                     GameTooltip:SetText(ri.name or "Recipe")
                     GameTooltip:AddLine("Not learned yet", 1, 0.3, 0.3)
-                    local src = C_TradeSkillUI.GetRecipeSourceText and C_TradeSkillUI.GetRecipeSourceText(ri.recipeID)
-                    if type(src) == "string" and src ~= "" then
-                        GameTooltip:AddLine((src:gsub("|n", "\n")), 1, 1, 1, true)
-                    else
-                        GameTooltip:AddLine("The game doesn't say where it's learned.", 0.6, 0.6, 0.6, true)
-                    end
+                    Hist.AddSource(GameTooltip, ri.recipeID)
                     GameTooltip:Show()
                 end)
                 r:SetScript("OnLeave", GameTooltip_Hide)
@@ -3085,6 +3076,64 @@ do
     -- every scan are kept too, so the graph gets a point at each scan, however
     -- many a day. 90 days are kept.
     function Hist.Min(t) return math.floor(t / 60) end
+
+    -- Where a recipe comes from, as tooltip lines (data: RecipeSources.lua,
+    -- from LibProfessionDB)
+    function Hist.AddSource(tt, recipeID)
+        local ns = Hist.ns or {}
+        local raw = ns.recipeSources and ns.recipeSources[recipeID]
+        local src = C_TradeSkillUI and C_TradeSkillUI.GetRecipeSourceText and C_TradeSkillUI.GetRecipeSourceText(recipeID)
+        if not raw then
+            if type(src) == "string" and src ~= "" then
+                tt:AddLine((src:gsub("|n", "\n")), 1, 1, 1, true)
+            else
+                tt:AddLine("Where it's learned isn't known.", 0.6, 0.6, 0.6, true)
+            end
+            return
+        end
+        local names = ns.sourceNames or {}
+        local function Names(list, max)
+            local out, n = {}, 0
+            for id in list:gmatch("%d+") do
+                n = n + 1
+                if n <= max then out[#out + 1] = names[tonumber(id)] or ("npc " .. id) end
+            end
+            local text = table.concat(out, ", ")
+            if n > max then text = text .. " and " .. (n - max) .. " more" end
+            return text
+        end
+        local gold, white = { 1, 0.82, 0 }, { 1, 1, 1 }
+        local function Line(label, text)
+            tt:AddDoubleLine(label, text, gold[1], gold[2], gold[3], white[1], white[2], white[3])
+        end
+        for part in raw:gmatch("[^;]+") do
+            local kind, rest = part:sub(1, 1), part:sub(2)
+            if kind == "a" then
+                tt:AddLine("Learned with the profession", 1, 1, 1)
+            elseif kind == "t" then
+                Line("Trainer", "profession trainers")
+            elseif kind == "v" then
+                Line("Vendor", Names(rest, 3))
+            elseif kind == "q" then
+                local n = select(2, rest:gsub("%d+", ""))
+                Line("Quest", n > 1 and (n .. " quests") or "a quest reward")
+            elseif kind == "c" then
+                local cid = tonumber(rest:match("%d+"))
+                local cname = cid and C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(cid)
+                Line("Found in", cname or "a container")
+            elseif kind == "d" then
+                Line("Drop", Names(rest, 3))
+            elseif kind == "w" then
+                Line("Drop", "world drop (" .. rest .. " creatures)")
+            elseif kind == "i" then
+                local iid = tonumber(rest)
+                local iname = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(iid)
+                local p = DB and DB.prices and DB.prices[priceKey]
+                local v = p and p.items and p.items[iid]
+                Line("Recipe item", (iname or ("item " .. iid)) .. (v and ("  |cff808080AH|r " .. Coin(v)) or ""))
+            end
+        end
+    end
     function Hist.Record(p, items, t)
         local h = p.hist or {}
         p.hist = h

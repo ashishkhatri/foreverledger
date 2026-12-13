@@ -47,7 +47,7 @@ jobs:
         if: steps.ver.outputs.new == 'true'
         run: |
           mkdir -p "dist/$ADDON"
-          cp "$ADDON.toc" "$ADDON.lua" LICENSE "dist/$ADDON/"
+          cp "$ADDON.toc" "$ADDON.lua" RecipeSources.lua LICENSE LICENSE-LibProfessionDB "dist/$ADDON/"
           cp -r media "dist/$ADDON/"
           cd dist && zip -r "$ADDON-${{ steps.ver.outputs.tag }}.zip" "$ADDON"
 
