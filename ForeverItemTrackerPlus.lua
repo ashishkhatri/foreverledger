@@ -3091,20 +3091,29 @@ do
             end
             return
         end
-        local names = ns.sourceNames or {}
-        local function Names(list, max)
-            local out, n = {}, 0
-            for id in list:gmatch("%d+") do
-                n = n + 1
-                if n <= max then out[#out + 1] = names[tonumber(id)] or ("npc " .. id) end
-            end
-            local text = table.concat(out, ", ")
-            if n > max then text = text .. " and " .. (n - max) .. " more" end
-            return text
-        end
+        local names, places, quests = ns.sourceNames or {}, ns.npcPlaces or {}, ns.questInfo or {}
         local gold, white = { 1, 0.82, 0 }, { 1, 1, 1 }
         local function Line(label, text)
             tt:AddDoubleLine(label, text, gold[1], gold[2], gold[3], white[1], white[2], white[3])
+        end
+        -- one line per npc (up to max): "Name  Zone (x, y)", the places known
+        -- first, then "and N more"
+        local function Npcs(label, list, max)
+            local known, rest = {}, {}
+            for id in list:gmatch("%d+") do
+                id = tonumber(id)
+                table.insert(places[id] and known or rest, id)
+            end
+            for _, id in ipairs(rest) do known[#known + 1] = id end
+            for i, id in ipairs(known) do
+                if i > max then
+                    Line(" ", "|cff808080and " .. (#known - max) .. " more|r")
+                    break
+                end
+                local zone, xy = (places[id] or ""):match("^([^|]*)|?(.*)$")
+                local where = zone ~= "" and ("  |cff9d9d9d" .. zone .. (xy ~= "" and (" (" .. xy:gsub(",", ", ") .. ")") or "") .. "|r") or ""
+                Line(i == 1 and label or " ", (names[id] or ("npc " .. id)) .. where)
+            end
         end
         for part in raw:gmatch("[^;]+") do
             local kind, rest = part:sub(1, 1), part:sub(2)
@@ -3113,16 +3122,24 @@ do
             elseif kind == "t" then
                 Line("Trainer", "profession trainers")
             elseif kind == "v" then
-                Line("Vendor", Names(rest, 3))
+                Npcs("Vendor", rest, 3)
             elseif kind == "q" then
-                local n = select(2, rest:gsub("%d+", ""))
-                Line("Quest", n > 1 and (n .. " quests") or "a quest reward")
+                local n = 0
+                for qid in rest:gmatch("%d+") do
+                    n = n + 1
+                    if n <= 2 then
+                        local qname, zone = (quests[tonumber(qid)] or ""):match("^([^|]*)|?(.*)$")
+                        Line(n == 1 and "Quest" or " ", (qname ~= "" and qname or ("quest " .. qid))
+                            .. (zone ~= "" and ("  |cff9d9d9d" .. zone .. "|r") or ""))
+                    end
+                end
+                if n > 2 then Line(" ", "|cff808080and " .. (n - 2) .. " more|r") end
             elseif kind == "c" then
                 local cid = tonumber(rest:match("%d+"))
                 local cname = cid and C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(cid)
                 Line("Found in", cname or "a container")
             elseif kind == "d" then
-                Line("Drop", Names(rest, 3))
+                Npcs("Drop", rest, 3)
             elseif kind == "w" then
                 Line("Drop", "world drop (" .. rest .. " creatures)")
             elseif kind == "i" then
