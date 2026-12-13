@@ -1643,6 +1643,14 @@ local function TagRow(row)
         row.fitpHover = hover
     end
     row.fitpProfit:SetText(info and info.recipeID and ProfitText(info.recipeID) or "")
+    -- a lock on recipes you haven't learned
+    if not row.fitpLock then
+        row.fitpLock = row:CreateTexture(nil, "OVERLAY")
+        row.fitpLock:SetSize(12, 14)
+        row.fitpLock:SetTexture("Interface\\PetBattles\\PetBattle-LockIcon")
+        row.fitpLock:SetPoint("RIGHT", row, "LEFT", 12, 0)
+    end
+    row.fitpLock:SetShown(info and info.learned == false or false)
     -- hovering a recipe you haven't learned: how to learn it
     if not row.fitpSource then
         row.fitpSource = true
@@ -1722,37 +1730,6 @@ local function HookModernProfessions()
         if box.FullUpdate then hooksecurefunc(box, "FullUpdate", function() TagList(box) end) end
     end
     ProfessionsFrame:HookScript("OnShow", RefreshModern)
-
-    -- "Show unlearned": list the recipes you haven't learned as well
-    if list and C_TradeSkillUI.SetShowUnlearned then
-        local cb = CreateFrame("CheckButton", nil, list, "UICheckButtonTemplate")
-        cb:SetSize(22, 22)
-        cb:SetPoint("TOPLEFT", list, "BOTTOMLEFT", 2, 0)
-        local label = cb.Text or cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        label:ClearAllPoints(); label:SetPoint("LEFT", cb, "RIGHT", 1, 0)
-        label:SetFontObject("GameFontHighlightSmall")
-        label:SetText("Show unlearned")
-        local function Apply()
-            pcall(C_TradeSkillUI.SetShowLearned, true)
-            pcall(C_TradeSkillUI.SetShowUnlearned, DB.showUnlearned and true or false)
-        end
-        cb:SetScript("OnClick", function(self)
-            DB.showUnlearned = self:GetChecked() and true or nil
-            Apply()
-        end)
-        cb:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText("Show unlearned recipes")
-            GameTooltip:AddLine("Also list the recipes you haven't learned. Hover one to see how it's learned.",
-                1, 1, 1, true)
-            GameTooltip:Show()
-        end)
-        cb:SetScript("OnLeave", GameTooltip_Hide)
-        ProfessionsFrame:HookScript("OnShow", function()
-            cb:SetChecked(DB.showUnlearned and true or false)
-            Apply()
-        end)
-    end
 end
 
 H.TRADE_SKILL_UPDATE = function() RefreshTrade() end
