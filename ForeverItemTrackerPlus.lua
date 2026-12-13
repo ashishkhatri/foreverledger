@@ -3087,7 +3087,8 @@ do
             if type(src) == "string" and src ~= "" then
                 tt:AddLine((src:gsub("|n", "\n")), 1, 1, 1, true)
             else
-                tt:AddLine("Where it's learned isn't known.", 0.6, 0.6, 0.6, true)
+                -- no recipe item teaches it, so it's almost always a trainer
+                tt:AddDoubleLine("Trainer", "profession trainers |cff808080(probably)|r", 1, 0.82, 0, 1, 1, 1)
             end
             return
         end
