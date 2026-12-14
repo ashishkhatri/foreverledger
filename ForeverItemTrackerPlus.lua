@@ -870,7 +870,7 @@ local function AddItemLines(tt, id)
     AddVendorLine(tt, id)
     local p = DB.prices[priceKey]
     if p and p.time then
-        local age = time() - p.time
+        local age = time() - math.max(p.time, p.seen and p.seen[id] or 0)
         local label = "AH |cff808080each|r ".. (age > STALE and "|cffff3333" or "|cff808080") .. Ago(age) .. "|r"
         local v = p.items[id]
         tt:AddDoubleLine(label, v and Coin(v) or "|cff808080none listed|r", 1, .82, 0, 1, 1, 1)
@@ -2173,9 +2173,40 @@ H.AUCTION_HOUSE_THROTTLED_SYSTEM_READY = function() Log("auction house ready for
 H.AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED = function() Log("auction house dropped a request (busy)") end
 H.AUCTION_HOUSE_THROTTLED_MESSAGE_QUEUED = function() Log("auction house queued a request (busy)") end
 H.AUCTION_HOUSE_THROTTLED_MESSAGE_SENT = function() Log("auction house sent a queued request") end
+-- Any search on the auction house updates the prices it shows, full scan or not.
+local function SeenBrowse(results)
+    if not (results and Hist.Seen) then return end
+    local low = {}
+    for _, r in ipairs(results) do
+        local id = r.itemKey and r.itemKey.itemID
+        if id and r.minPrice and r.minPrice > 0 and (not low[id] or r.minPrice < low[id]) then low[id] = r.minPrice end
+    end
+    for id, v in pairs(low) do Hist.Seen(id, v) end
+end
 H.AUCTION_HOUSE_BROWSE_RESULTS_UPDATED = function()
     local r = C_AuctionHouse.GetBrowseResults and C_AuctionHouse.GetBrowseResults()
     Log("search results arrived: %s", r and #r or "?")
+    if not scanning then pcall(SeenBrowse, r) end
+end
+H.AUCTION_HOUSE_BROWSE_RESULTS_ADDED = function(added)
+    if not scanning then pcall(SeenBrowse, added) end
+end
+-- one commodity's listings (cheapest first)
+H.COMMODITY_SEARCH_RESULTS_UPDATED = function(itemID)
+    if scanning or not (itemID and C_AuctionHouse.GetCommoditySearchResultInfo) then return end
+    local r = C_AuctionHouse.GetCommoditySearchResultInfo(itemID, 1)
+    if r and r.unitPrice then pcall(Hist.Seen, itemID, r.unitPrice) end
+end
+-- one item's listings: the cheapest buyout among them
+H.ITEM_SEARCH_RESULTS_UPDATED = function(itemKey)
+    if scanning or not (itemKey and itemKey.itemID and C_AuctionHouse.GetNumItemSearchResults) then return end
+    local low
+    for i = 1, C_AuctionHouse.GetNumItemSearchResults(itemKey) or 0 do
+        local r = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
+        local b = r and r.buyoutAmount
+        if b and b > 0 and (not low or b < low) then low = b end
+    end
+    if low then pcall(Hist.Seen, itemKey.itemID, low) end
 end
 H.AUCTION_HOUSE_BROWSE_FAILURE = function() Log("a search failed") end
 H.AUCTION_HOUSE_NEW_RESULTS_RECEIVED = function() Log("new search results received") end
@@ -3250,6 +3281,30 @@ do
         end
         p.histSeeded = true
     end
+    -- One item seen in an auction house search: its price now, and a point
+    -- in its history (a search shows the cheapest listing first).
+    function Hist.Seen(id, each)
+        if not (id and each and each > 0) then return end
+        local p = DB.prices[priceKey]
+        if not p then return end
+        p.items = p.items or {}
+        p.items[id] = each
+        p.seen = p.seen or {}
+        p.seen[id] = time()
+        p.hist = p.hist or {}
+        local now = Hist.Min(time())
+        local line = p.hist[id]
+        if not line then
+            p.hist[id] = now .. "," .. each
+        else
+            local lm, lv = line:match("(%d+),(%d+)$")
+            if tonumber(lm) == now then
+                p.hist[id] = line:gsub("%d+,%d+$", now .. "," .. each)
+            else
+                p.hist[id] = line .. " " .. now .. "," .. each    -- (a point even at the same price)
+            end
+        end
+    end
     function Hist.Series(id)
         local p = DB.prices[priceKey]
         local line = p and p.hist and p.hist[id]
@@ -3270,8 +3325,13 @@ do
             for m in (p.scanTimes or ""):gmatch("%d+") do list[#list + 1] = tonumber(m) end
             Hist.scans, Hist.scansKey = list, p.scanTimes
         end
-        local scans = Hist.scans
-        if #scans == 0 then scans = {} for i, e in ipairs(series) do scans[i] = e[1] end end
+        -- every full scan, plus the times this item was seen in a search
+        local scans, seen = {}, {}
+        for _, m in ipairs(Hist.scans) do scans[#scans + 1] = m; seen[m] = true end
+        for _, e in ipairs(series) do
+            if not seen[e[1]] then scans[#scans + 1] = e[1]; seen[e[1]] = true end
+        end
+        table.sort(scans)
         local si = 0
         for _, s in ipairs(scans) do
             while series[si + 1] and series[si + 1][1] <= s do si = si + 1 end
