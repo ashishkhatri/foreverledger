@@ -1383,10 +1383,18 @@ local function ShowCost(line, index, api)
     end
     local GRAY = "|cff808080"
     local rows, total, anyMissing = {}, 0, false
+    -- how old these prices are: the stalest of the ones used, each from the
+    -- full scan or a later search, whichever saw it last
+    local seen = p.seen or {}
+    local oldest = time()
+    local function Used(id)
+        if id then oldest = math.min(oldest, math.max(p.time, seen[id] or 0)) end
+    end
     for r = 1, api.numReagents(index) or 0 do
         local name, _, need = api.reagentInfo(index, r)
         need = need or 1
         local id = LinkID(api.reagentLink(index, r))
+        Used(id)
         local missing, crafted = {}, {}
         local each = id and ItemCost(id, p, missing, crafted, 0, {}, need)
         local label = need .. " x " .. (name or "?")
@@ -1410,6 +1418,7 @@ local function ShowCost(line, index, api)
     -- what it sells for, after the AH's cut
     local made = api.itemLink and LinkID(api.itemLink(index))
     local value = made and p.items[made]
+    Used(made)
     local headline
     if value then
         local lo, hi = 1, 1
@@ -1423,10 +1432,10 @@ local function ShowCost(line, index, api)
         rows[#rows + 1] = { "Profit", shown }
         headline = "|cffffd100Profit|r  " .. shown .. (anyMissing and (GRAY .. " ?|r") or "")
     end
-    local age = time() - p.time
+    local age = time() - oldest
     local ago = (age > STALE and "|cffff3333" or GRAY) .. Ago(age) .. "|r"
     rows[#rows + 1] = { " ", " " }
-    rows[#rows + 1] = { GRAY .. "Prices from the AH scan|r", ago }
+    rows[#rows + 1] = { GRAY .. "Prices seen on the AH|r", ago }
     headline = headline or ("|cffffd100Crafting cost|r  " .. Coin(total) .. (anyMissing and (GRAY .. " +?|r") or ""))
     set(headline .. "   " .. GRAY .. "scan|r " .. ago, rows)
 end
