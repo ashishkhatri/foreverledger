@@ -3111,7 +3111,7 @@ do
         -- player, place, quest...), over all time unless you pick a range
         local ok, sb = pcall(CreateFrame, "EditBox", nil, win, "SearchBoxTemplate")
         if not ok then sb = CreateFrame("EditBox", nil, win, "InputBoxTemplate") end
-        sb:SetSize(220, 20); sb:SetPoint("BOTTOMLEFT", 26, 26); sb:SetAutoFocus(false)
+        sb:SetSize(220, 20); sb:SetPoint("BOTTOMRIGHT", -20, 26); sb:SetAutoFocus(false)
         if sb.Instructions then sb.Instructions:SetText("Search (item, player, place...)") end
         sb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
         sb:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
@@ -3128,7 +3128,8 @@ do
         end)
         win.search = sb
         local tip = win:CreateFontString(nil, "OVERLAY", "GameFontDisable")
-        tip:SetPoint("LEFT", sb, "RIGHT", 14, 0)
+        tip:SetPoint("BOTTOMLEFT", 20, 30)
+        win.pos:ClearAllPoints(); win.pos:SetPoint("RIGHT", sb, "LEFT", -14, 0)
         win.tip = tip
         tip:SetText("")
         -- price history: a page of its own over the table
