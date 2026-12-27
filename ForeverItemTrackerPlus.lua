@@ -1960,6 +1960,56 @@ H.BAG_CONTAINER_UPDATE = QueueBags
 function H.PLAYER_MONEY() Me().gold = GetMoney() end
 H.MAIL_INBOX_UPDATE = ScanMail
 
+-- Mail sent to one of your own characters: its items count in that
+-- character's mailbox right away (until that character opens the mailbox,
+-- which counts it for real).
+do
+    local attached, pending = {}, nil
+    local function Attachments()
+        local t, any = {}, false
+        for i = 1, (ATTACHMENTS_MAX_SEND or 12) do
+            local id = LinkID(GetSendMailItemLink and GetSendMailItemLink(i))
+            if id then
+                local _, _, _, n = GetSendMailItem(i)
+                t[id] = (t[id] or 0) + ((type(n) == "number" and n > 0) and n or 1)
+                any = true
+            end
+        end
+        return t, any
+    end
+    -- "Name" or "Name-Realm", any case or spacing, to one of your characters
+    local function OwnChar(to)
+        if not to or to == "" then return end
+        local name, rlm = to:match("^([^-]+)-(.+)$")
+        name = (name or to):lower()
+        rlm = (rlm or realm or ""):gsub("[%s']", ""):lower()
+        for k, c in pairs(DB.chars) do
+            if k ~= me and (c.name or ""):lower() == name
+                and (c.realm or ""):gsub("[%s']", ""):lower() == rlm then
+                return c
+            end
+        end
+    end
+    function H.MAIL_SEND_INFO_UPDATE() attached = Attachments() end
+    if SendMail then
+        hooksecurefunc("SendMail", function(to)
+            local t, any = Attachments()
+            if not any then t = attached end
+            local c = DB and next(t) and OwnChar(to)
+            pending = c and { c = c, items = t } or nil
+        end)
+    end
+    function H.MAIL_SEND_SUCCESS()
+        if pending then
+            local m = pending.c.mail or {}
+            for id, n in pairs(pending.items) do m[id] = (m[id] or 0) + n end
+            pending.c.mail = m
+        end
+        pending, attached = nil, {}
+    end
+    function H.MAIL_FAILED() pending = nil end
+end
+
 local readyTicker
 -- The game's Post buttons: grayed out while a scan runs (posting fails
 -- then), back to normal when it ends. Only their enabled state is touched,
