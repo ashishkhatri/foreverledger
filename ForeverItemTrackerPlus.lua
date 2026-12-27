@@ -2702,6 +2702,10 @@ do
         { "Spent", 135, nil, "RIGHT" }, { "Net", 145, nil, "RIGHT" },
     }
     local source = nil                   -- nil: the list of sources
+    -- the search: .text (lower case, "" for none), .range (to go back to when it's
+    -- cleared); .List(): showing transactions (one source, or search results), not sources
+    local Find = { text = "" }
+    function Find.List() return source ~= nil or Find.text ~= "" end
     local sumCol, sumDesc = nil, true    -- sources list sort (nil: busiest first)
 
     -- time ranges for the dropdown; each gives (from, to) in seconds
@@ -2724,7 +2728,9 @@ do
         local from, to = RANGES[range][2]()
         for _, r in ipairs(DB.ledger or {}) do
             if (not who or r[2] == who) and r[1] >= from and r[1] < to
-                and (not source or r[3] == source) then
+                and (not source or r[3] == source)
+                and (Find.text == "" or (r[4] or ""):lower():find(Find.text, 1, true)
+                    or (r[3] or ""):lower():find(Find.text, 1, true)) then
                 list[#list + 1] = r
             end
         end
@@ -2754,12 +2760,15 @@ do
         win.who:SetText(who and ColoredName(DB.chars[who]) or "All characters")
         win.rangeButton:SetText(RANGES[range][1] .. "  v")
         local list = Filtered()
-        local cols = source and COLS or SUMMARY
+        local listMode = Find.List()
+        local cols = listMode and COLS or SUMMARY
         win.Layout(cols)
-        win.back:SetShown(source ~= nil)
-        win.title:SetText(source and ("Ledger: " .. source) or "Ledger")
+        win.back:SetShown(listMode)
+        local title = source and ("Ledger: " .. source) or "Ledger"
+        if Find.text ~= "" then title = title .. (source and ", " or ": ") .. "\"" .. win.search:GetText() .. "\"" end
+        win.title:SetText(title)
         local shown
-        if source then
+        if listMode then
             shown = list
         else
             -- add up per source, busiest first
@@ -2788,7 +2797,7 @@ do
                 row.cells[j]:Hide()
                 row.money[j]:Set(amount, signed)
             end
-            if r and source then
+            if r and listMode then
                 row.cells[1]:SetText(date("%m/%d %H:%M", r[1]))
                 row.cells[2]:SetText(CharText(r))
                 row.cells[3]:SetText(r[3])
@@ -2808,7 +2817,8 @@ do
             end
         end
         if #shown == 0 then
-            win.empty:SetText("No transactions for " .. RANGES[range][1]:lower() .. ".")
+            win.empty:SetText(Find.text ~= "" and ("Nothing matching \"" .. win.search:GetText() .. "\" for "
+                .. RANGES[range][1]:lower() .. ".") or ("No transactions for " .. RANGES[range][1]:lower() .. "."))
         end
         win.empty:SetShown(#shown == 0)
         local earned, spent = 0, 0
@@ -2821,11 +2831,11 @@ do
         win.pos:SetText(#shown > VISIBLE and string.format("%d-%d of %d", offset + 1,
             math.min(offset + VISIBLE, #shown), #shown) or "")
         for i, h in ipairs(win.heads) do
-            local active = (source and i == sortCol) or (not source and i == sumCol)
-            local desc = source and sortDesc or sumDesc
+            local active = (listMode and i == sortCol) or (not listMode and i == sumCol)
+            local desc = listMode and sortDesc or sumDesc
             h.text:SetText(cols[i][1] .. (active and (desc and " v" or " ^") or ""))
         end
-        win.tip:SetText(source and "Scroll to move (Shift: a page). Click a column to sort."
+        win.tip:SetText(listMode and "Scroll to move (Shift: a page). Click a column to sort."
             or "Click a source to see its transactions. Click a column to sort.")
     end
 
@@ -2975,7 +2985,7 @@ do
             h.text = h:CreateFontString(nil, "OVERLAY", "GameFontNormal")
             h.text:SetAllPoints(); h.text:SetJustifyH(c[4])
             h:SetScript("OnClick", function()
-                if not source then
+                if not Find.List() then
                     -- sources list: name A-Z first, numbers biggest first
                     if sumCol == i then sumDesc = not sumDesc else sumCol, sumDesc = i, i ~= 1 end
                     offset = 0
@@ -3052,7 +3062,10 @@ do
         win.back:SetSize(120, 22)
         win.back:SetPoint("LEFT", nxt, "RIGHT", 12, 0)
         win.back:SetText("< All sources")
-        win.back:SetScript("OnClick", function() source = nil; offset = 0; LedgerRefresh() end)
+        win.back:SetScript("OnClick", function()
+            source = nil; offset = 0
+            if Find.text ~= "" then win.search:SetText(""); win.search:ClearFocus() else LedgerRefresh() end
+        end)
         win:EnableMouseWheel(true)
         win:SetScript("OnMouseWheel", function(_, d)
             offset = offset - d * (IsShiftKeyDown() and VISIBLE or 3)
@@ -3094,8 +3107,28 @@ do
             GameTooltip:Show()
         end)
         hover:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        -- search: every transaction whose details mention it (an item,
+        -- player, place, quest...), over all time unless you pick a range
+        local ok, sb = pcall(CreateFrame, "EditBox", nil, win, "SearchBoxTemplate")
+        if not ok then sb = CreateFrame("EditBox", nil, win, "InputBoxTemplate") end
+        sb:SetSize(220, 20); sb:SetPoint("BOTTOMLEFT", 26, 26); sb:SetAutoFocus(false)
+        if sb.Instructions then sb.Instructions:SetText("Search (item, player, place...)") end
+        sb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        sb:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+        sb:HookScript("OnTextChanged", function(self)
+            local text = strtrim(self:GetText() or ""):lower()
+            if text == Find.text then return end
+            if Find.text == "" and text ~= "" then
+                Find.range = range; range = #RANGES          -- all time
+            elseif text == "" and Find.range then
+                range = Find.range; Find.range = nil
+            end
+            Find.text = text; offset = 0
+            LedgerRefresh()
+        end)
+        win.search = sb
         local tip = win:CreateFontString(nil, "OVERLAY", "GameFontDisable")
-        tip:SetPoint("BOTTOMLEFT", 20, 30)
+        tip:SetPoint("LEFT", sb, "RIGHT", 14, 0)
         win.tip = tip
         tip:SetText("")
         -- price history: a page of its own over the table
