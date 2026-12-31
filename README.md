@@ -43,7 +43,7 @@ Use `/fitp` or `/itemtracker`.
 
 - A full auction house scan can freeze the game for a few seconds on busy realms.
 - Prices are stored per realm and faction, so a scan at a neutral auction house replaces your faction's prices.
-- Items you mail to one of your own characters count in that character's mailbox as soon as the mail is sent. Mail from anyone else shows once that character opens the mailbox.
+- Items you mail to one of your own characters count in that character's mailbox as soon as the mail is sent. Items you buy on the auction house count in your mailbox as soon as the purchase goes through. Other mail shows once that character opens the mailbox.
 
 ## Releasing
 

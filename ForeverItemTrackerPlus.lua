@@ -2008,6 +2008,34 @@ do
         pending, attached = nil, {}
     end
     function H.MAIL_FAILED() pending = nil end
+
+    -- Buying on the auction house sends the item to your mailbox: count it
+    -- there as soon as the purchase goes through.
+    local buying = {}   -- [auctionID or "commodity"] = { id, n }
+    local function ToMail(b)
+        local c = DB and DB.chars and DB.chars[me]
+        if not (c and b and b.id) then return end
+        c.mail = c.mail or {}
+        c.mail[b.id] = (c.mail[b.id] or 0) + (b.n or 1)
+    end
+    if C_AuctionHouse then
+        hooksecurefunc(C_AuctionHouse, "ConfirmCommoditiesPurchase", function(id, n)
+            if id then buying.commodity = { id = id, n = n or 1 } end
+        end)
+        hooksecurefunc(C_AuctionHouse, "PlaceBid", function(auctionID, amount)
+            local info = C_AuctionHouse.GetAuctionInfoByID and C_AuctionHouse.GetAuctionInfoByID(auctionID)
+            -- only a buyout: a bid isn't yours until you win it
+            if info and info.buyoutAmount and amount and amount >= info.buyoutAmount then
+                local id = (info.itemKey and info.itemKey.itemID) or LinkID(info.itemLink)
+                if id then buying[auctionID] = { id = id, n = info.quantity or 1 } end
+            end
+        end)
+    end
+    function H.COMMODITY_PURCHASE_SUCCEEDED() ToMail(buying.commodity); buying.commodity = nil end
+    function H.COMMODITY_PURCHASE_FAILED() buying.commodity = nil end
+    function H.AUCTION_HOUSE_PURCHASE_COMPLETED(auctionID)
+        ToMail(buying[auctionID]); buying[auctionID] = nil
+    end
 end
 
 local readyTicker
