@@ -2038,6 +2038,102 @@ do
     end
 end
 
+-- Net worth, under the bank window: your gold plus what your unbound items
+-- (bags, bank, mail) would fetch on the auction house at the last scan
+-- price. Items with no AH price count as nothing.
+do
+    local NW = {}
+    -- tradeable by its kind: not bind-on-pickup (1) or a quest item (4)
+    local function Tradeable(id)
+        local bind = select(14, ItemInfo(id))
+        return bind ~= 1 and bind ~= 4
+    end
+    local function AH(id)
+        local p = DB.prices[priceKey]
+        return p and p.items and p.items[id] or 0
+    end
+    -- this character, counted slot by slot (the game says what's bound)
+    local function Mine()
+        local v = { gold = GetMoney(), bags = 0, bank = 0, mail = 0 }
+        local function Bags(list, key)
+            for _, bag in ipairs(list) do
+                local ok, n = pcall(C_Container.GetContainerNumSlots, bag)
+                for slot = 1, (ok and n or 0) do
+                    local info = C_Container.GetContainerItemInfo(bag, slot)
+                    if info and info.itemID and not info.isBound then
+                        v[key] = v[key] + AH(info.itemID) * (info.stackCount or 1)
+                    end
+                end
+            end
+        end
+        Bags(BAGS, "bags")
+        Bags(BANK, "bank")
+        for id, n in pairs(Me().mail or {}) do
+            if Tradeable(id) then v.mail = v.mail + AH(id) * n end
+        end
+        return v
+    end
+    -- another character, from what was last seen on them (an item you once
+    -- equipped is bound, but looks like any other from here)
+    local function Theirs(c)
+        local t = c.gold or 0
+        for _, loc in ipairs({ "bags", "bank", "mail" }) do
+            for id, n in pairs(c[loc] or {}) do
+                if Tradeable(id) then t = t + AH(id) * n end
+            end
+        end
+        return t
+    end
+    function NW.Update()
+        if not (NW.line and BankFrame and BankFrame:IsShown()) then return end
+        local v = Mine()
+        NW.mine = v
+        NW.line:SetText("Net worth: " .. Coin(v.gold + v.bags + v.bank + v.mail))
+        NW.btn:SetSize(NW.line:GetStringWidth() + 8, 18)
+    end
+    local function Tip(self)
+        local v = NW.mine or Mine()
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Net worth", 1, 1, 1)
+        GameTooltip:AddLine("Your gold plus unbound items at their last AH scan price.", nil, nil, nil, true)
+        GameTooltip:AddDoubleLine("Gold", Coin(v.gold), 1, .82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Bags", Coin(v.bags), 1, .82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Bank", Coin(v.bank), 1, .82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Mail", Coin(v.mail), 1, .82, 0, 1, 1, 1)
+        local all, others = v.gold + v.bags + v.bank + v.mail, 0
+        for k, c in pairs(DB.chars) do
+            if k ~= me and (c.realm == nil or c.realm == realm) then
+                others = others + 1
+                all = all + Theirs(c)
+            end
+        end
+        if others > 0 then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddDoubleLine("All characters", Coin(all), 1, .82, 0, 1, 1, 1)
+        end
+        GameTooltip:Show()
+    end
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("BANKFRAME_OPENED")
+    f:SetScript("OnEvent", function(_, e)
+        if e == "BANKFRAME_OPENED" and not NW.btn and BankFrame then
+            local b = CreateFrame("Frame", nil, BankFrame)
+            b:SetPoint("TOP", BankFrame, "BOTTOM", 0, -34)
+            b:EnableMouse(true)
+            b:SetScript("OnEnter", Tip)
+            b:SetScript("OnLeave", GameTooltip_Hide)
+            NW.line = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+            NW.line:SetPoint("CENTER")
+            NW.btn = b
+            for _, ev in ipairs({ "BAG_UPDATE_DELAYED", "PLAYERBANKSLOTS_CHANGED", "PLAYER_MONEY" }) do
+                pcall(f.RegisterEvent, f, ev)
+            end
+        end
+        -- after the addon's own scans of this event have run
+        C_Timer.After(0.2, NW.Update)
+    end)
+end
+
 local readyTicker
 -- The game's Post buttons: grayed out while a scan runs (posting fails
 -- then), back to normal when it ends. Only their enabled state is touched,
